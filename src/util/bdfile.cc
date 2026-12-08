@@ -62,7 +62,7 @@ static void syncToDisk(const std::string& file)
 {
 #ifdef WIN32
 	std::wstring f;
-	librs::util::ConvertUtf8ToUtf16(file, f);
+	ConvertUtf8ToUtf16(file, f);
 
 	HANDLE h = CreateFileW(f.c_str(), GENERIC_WRITE,
 	                       FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
