@@ -21,6 +21,8 @@
  *******************************************************************************/
 #ifdef WIN32
 #include <windows.h>
+#else
+#include <fcntl.h>
 #endif
 
 #include <stdio.h>
@@ -53,9 +55,42 @@ static bool ConvertUtf8ToUtf16(const std::string& source, std::wstring& dest) {
 }
 #endif
 
+/* Writes the data of a closed file to the disk. Without it the rename that
+ * follows can reach the disk before the data, and a power cut or a crash of
+ * the machine leaves the renamed file empty or full of zeros. */
+static void syncToDisk(const std::string& file)
+{
+#ifdef WIN32
+	std::wstring f;
+	librs::util::ConvertUtf8ToUtf16(file, f);
+
+	HANDLE h = CreateFileW(f.c_str(), GENERIC_WRITE,
+	                       FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+	                       NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+	if (h == INVALID_HANDLE_VALUE)
+		return;
+
+	FlushFileBuffers(h);
+	CloseHandle(h);
+#else
+	int fd = open(file.c_str(), O_RDONLY);
+	if (fd < 0)
+		return;
+
+#ifdef F_FULLFSYNC
+	if (fcntl(fd, F_FULLFSYNC) != 0) /* macOS: fsync() leaves it in the drive's cache */
+#endif
+		fsync(fd);
+
+	close(fd);
+#endif
+}
+
 bool bdFile::renameFile(const std::string& from, const std::string& to)
 {
 	int loops = 0;
+
+	syncToDisk(from);
 
 #ifdef WIN32
 	std::wstring f;
@@ -78,7 +113,7 @@ bool bdFile::renameFile(const std::string& from, const std::string& to)
 			/* set errno? */
 			return false ;
 #ifdef WIN32
-		Sleep(100000);				/* us */
+		Sleep(100);				/* ms */
 #else
 		usleep(100000);				/* us */
 #endif

@@ -76,6 +76,7 @@ class bdQueryPeer
 
 #define MAX_STARTUP_TIME 10
 #define MAX_REFRESH_TIME 10
+#define STORE_WRITE_PERIOD 300	// seconds between two writes of the peer store (bdboot.txt)
 
 #define BITDHT_MGR_QUERY_FAILURE		1
 #define BITDHT_MGR_QUERY_PEER_OFFLINE		2
@@ -173,6 +174,7 @@ void    SearchForLocalNet();
 
 	uint32_t mMode;
 	time_t   mModeTS;
+	time_t   mStoreWriteTS;
 
         time_t mStartTS;
         time_t mSearchTS;
