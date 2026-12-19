@@ -188,6 +188,24 @@ int UdpLayer::close()
 		stopThread = true;
 		toJoin = threadStarted;
 		threadStarted = false;
+
+		/* The receiving thread sees stopThread only when select() returns,
+		 * after up to 500 ms without a packet. An empty datagram to our own
+		 * port wakes it at once; the socket is bound to 0.0.0.0
+		 * (OPEN_UNIVERSAL_PORT), so the loopback address reaches it. If the
+		 * datagram does not get through, the thread still stops at the end
+		 * of its select(). */
+		if (toJoin && sockfd > 0)
+		{
+			struct sockaddr_in self;
+			socklen_t selfLen = sizeof(self);
+			if (0 == getsockname(sockfd, (struct sockaddr *) &self, &selfLen))
+			{
+				bdnet_inet_aton("127.0.0.1", &(self.sin_addr));
+				bdnet_sendto(sockfd, "", 0, 0,
+				             (struct sockaddr *) &self, sizeof(self));
+			}
+		}
 	}
 
 	if (toJoin)
