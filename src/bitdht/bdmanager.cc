@@ -70,6 +70,7 @@ bdNodeManager::bdNodeManager(bdNodeId *id, std::string dhtVersion, std::string b
 	mMode = BITDHT_MGR_STATE_OFF;
 	mDhtFns = fns;
 	mModeTS = 0 ;
+	mStoreWriteTS = 0;
 	mStartTS = 0;
 	mSearchingDone = false;
 	mSearchTS = 0;
@@ -383,12 +384,17 @@ void bdNodeManager::iteration()
 
 				startQueries();
 
+				/* The peer store only seeds the next start: written every
+				 * few minutes, not at every refresh (MAX_REFRESH_TIME). */
+				if (now - mStoreWriteTS >= STORE_WRITE_PERIOD)
+				{
 #ifdef DEBUG_MGR
-				std::cerr << "bdNodeManager::iteration(): Updating Stores";
-				std::cerr << std::endl;
+					std::cerr << "bdNodeManager::iteration(): Updating Stores";
+					std::cerr << std::endl;
 #endif
-
-				updateStore();
+					updateStore();
+					mStoreWriteTS = now;
+				}
 
 #ifdef DEBUG_MGR
 				std::cerr << "bdNodeManager::iteration(): Cleaning up Filter (should do less frequently)";
