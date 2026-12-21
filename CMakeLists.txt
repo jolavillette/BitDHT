@@ -47,6 +47,12 @@ option(BD_EMBED_BDBOOT
 	${BD_EMBED_BDBOOT_DEFAULT}
 )
 
+set(BD_VERSION_SUFFIX
+	""
+	CACHE STRING
+	"Custom version suffix; useful for downstream packaging."
+)
+
 
 ### Dependencies
 
@@ -55,8 +61,8 @@ list(APPEND CMAKE_MODULE_PATH ${PROJECT_SOURCE_DIR}/mk/cmake)
 
 ### Version
 
-if(DEFINED RS_VERSION_SUFFIX AND NOT (RS_VERSION_SUFFIX STREQUAL ""))
-	set(PROJECT_VERSION_FULL "${PROJECT_VERSION}-${RS_VERSION_SUFFIX}")
+if(DEFINED BD_VERSION_SUFFIX AND NOT (BD_VERSION_SUFFIX STREQUAL ""))
+	set(PROJECT_VERSION_FULL "${PROJECT_VERSION}-${BD_VERSION_SUFFIX}")
 else()
 	include(GetGitRevisionDescription)
 	git_describe_working_tree(PROJECT_VERSION_FULL --match "v*.*.*")
