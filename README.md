@@ -55,3 +55,9 @@ command of [its guide](https://github.com/jolavillette/RetroShare/blob/bleeding-
 
 LGPL-3.0-or-later for most of the library; each file names its licence, and the
 texts are in [LICENSES](LICENSES).
+
+## Credits
+
+BitDHT was written by drbob, the founder of RetroShare, with Cyril Soler and the
+RetroShare contributors. Its CMake build, and the bootstrap list built into the
+library, are the work of David Bears.
