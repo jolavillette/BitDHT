@@ -58,6 +58,6 @@ texts are in [LICENSES](LICENSES).
 
 ## Credits
 
-BitDHT was written by drbob, the founder of RetroShare, with Cyril Soler and the
+BitDHT was written by [drbob](https://github.com/drbob), the founder of RetroShare, with [Cyril Soler](https://github.com/csoler) and the
 RetroShare contributors. Its CMake build, and the bootstrap list built into the
-library, are the work of David Bears.
+library, are the work of [David Bears](https://github.com/dbear496).
