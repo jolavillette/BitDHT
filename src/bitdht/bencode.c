@@ -54,15 +54,15 @@ static be_node *be_alloc(be_type type)
 	return ret;
 }
 
-/* Lists and dictionaries nested deeper than this are refused. DHT messages
- * use three levels. */
+/* At most this many lists and dictionaries inside one another. DHT messages
+ * use three. */
 #define BE_MAX_DEPTH 16
 
 static inline void _be_free_str(char *str);
 
 /* Reads a decimal integer. Never reads at or after *data + *data_len.
  * Returns 1 and moves *data past the digits, or 0 when there is no digit
- * or the value does not fit in a long long. */
+ * or the value is outside -(2^63 - 1) .. 2^63 - 1. */
 static int _be_decode_int(const char **data, long long *data_len, long long *value)
 {
 	const char *p = *data;
@@ -119,6 +119,10 @@ static char *_be_decode_str(const char **data, long long *data_len)
 	char *_ret;
 	char *ret;
 
+	/* a length starts with a digit: no sign */
+	if (*data_len <= 0 || **data < '0' || **data > '9')
+		return NULL;
+
 	if (!_be_decode_int(data, data_len, &sllen))
 		return NULL;
 
@@ -156,7 +160,8 @@ static char *_be_decode_str(const char **data, long long *data_len)
 }
 
 /* Decodes one element. *data_len is the number of bytes left at *data and
- * no byte is read once it reaches zero. */
+ * no byte is read once it reaches zero. depth is the number of lists and
+ * dictionaries the element is in. */
 static be_node *_be_decode(const char **data, long long *data_len, int depth)
 {
 #ifdef BE_DEBUG_DECODE 
@@ -164,10 +169,18 @@ static be_node *_be_decode(const char **data, long long *data_len, int depth)
 #endif
 	be_node *ret = NULL;
 
-	if (*data_len <= 0 || depth > BE_MAX_DEPTH)
+	if (*data_len <= 0)
 	{
 #ifdef BE_DEBUG_DECODE 
-		fprintf(stderr, "bencode::_be_decode() reject: no data left or nested too deep\n");
+		fprintf(stderr, "bencode::_be_decode() reject: no data left\n");
+#endif
+		return ret;
+	}
+
+	if ((**data == 'l' || **data == 'd') && depth >= BE_MAX_DEPTH)
+	{
+#ifdef BE_DEBUG_DECODE 
+		fprintf(stderr, "bencode::_be_decode() reject: nested too deep\n");
 #endif
 		return ret;
 	}
