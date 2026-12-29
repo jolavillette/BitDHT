@@ -1239,7 +1239,16 @@ void    bdNode::recvPkt(char *msg, int len, struct sockaddr_in addr)
         bdToken transId;
 	if (be_transId)
 	{
-		beMsgGetToken(be_transId, transId);
+		/* without it no answer can be matched to its query */
+		if (!beMsgGetToken(be_transId, transId))
+		{
+#ifdef DEBUG_NODE_PARSE
+			std::cerr << "bdNode::recvPkt() Bad TransId. Dropping Msg";
+			std::cerr << std::endl;
+#endif
+			be_free(node);
+			return;
+		}
 	}
 	else
 	{
@@ -1310,9 +1319,10 @@ void    bdNode::recvPkt(char *msg, int len, struct sockaddr_in addr)
 		}
 	}
 
-	if (be_version)
+	/* optional: an unreadable version is no version */
+	if (be_version && !beMsgGetToken(be_version, versionId))
 	{
-		beMsgGetToken(be_version, versionId);
+		be_version = NULL;
 	}
 
 	/************************ handle options (optional:bitdht extension) **************/
@@ -1361,7 +1371,15 @@ void    bdNode::recvPkt(char *msg, int len, struct sockaddr_in addr)
 
 	if (be_target)
 	{
-		beMsgGetNodeId(be_target, target_info_hash);
+		if (!beMsgGetNodeId(be_target, target_info_hash))
+		{
+#ifdef DEBUG_NODE_PARSE
+			std::cerr << "bdNode::recvPkt() Bad Target / Info_Hash. Dropping Msg";
+			std::cerr << std::endl;
+#endif
+			be_free(node);
+			return;
+		}
 	}
 
 	/*********** handle nodes (reply_query or reply_near) *****************/
@@ -1384,7 +1402,15 @@ void    bdNode::recvPkt(char *msg, int len, struct sockaddr_in addr)
 
 	if (be_nodes)
 	{
-		beMsgGetListBdIds(be_nodes, nodes);
+		if (!beMsgGetListBdIds(be_nodes, nodes))
+		{
+#ifdef DEBUG_NODE_PARSE
+			std::cerr << "bdNode::recvPkt() Bad Nodes. Dropping Msg";
+			std::cerr << std::endl;
+#endif
+			be_free(node);
+			return;
+		}
 	}
 
 	/******************* handle values (reply_hash) ***********************/
@@ -1406,7 +1432,15 @@ void    bdNode::recvPkt(char *msg, int len, struct sockaddr_in addr)
 
 	if (be_values)
 	{
-		beMsgGetListStrings(be_values, values);
+		if (!beMsgGetListStrings(be_values, values))
+		{
+#ifdef DEBUG_NODE_PARSE
+			std::cerr << "bdNode::recvPkt() Bad Values. Dropping Msg";
+			std::cerr << std::endl;
+#endif
+			be_free(node);
+			return;
+		}
 	}
 
 	/************ handle token (reply_hash, reply_near, post hash) ********/
@@ -1428,13 +1462,17 @@ void    bdNode::recvPkt(char *msg, int len, struct sockaddr_in addr)
 		}
 	}
 
-	if (be_token)
+	if (be_token && !beMsgGetToken(be_token, token))
 	{
-		beMsgGetToken(be_transId, transId);
+		/* The token is not used, so the rest of the message is still good */
+#ifdef DEBUG_NODE_PARSE
+		std::cerr << "bdNode::recvPkt() NOTE: Unreadable Token.";
+		std::cerr << std::endl;
+#endif
 	}
 
 	/****************** handle port (post hash) ***************************/
-        uint32_t port;
+        uint32_t port = 0;
 	be_node  *be_port = NULL;
 	if (beType == BITDHT_MSG_TYPE_POST_HASH)
 	{
@@ -1452,16 +1490,24 @@ void    bdNode::recvPkt(char *msg, int len, struct sockaddr_in addr)
 
 	if (be_port)
 	{
-		beMsgGetUInt32(be_port, &port);
+		if (!beMsgGetUInt32(be_port, &port))
+		{
+#ifdef DEBUG_NODE_PARSE
+			std::cerr << "bdNode::recvPkt() Bad Port. Dropping Msg";
+			std::cerr << std::endl;
+#endif
+			be_free(node);
+			return;
+		}
 	}
 
 	/****************** handle Connect (lots) ***************************/
 	bdId connSrcAddr;
 	bdId connDestAddr;
-	uint32_t connMode;
+	uint32_t connMode = 0;
 	uint32_t connParam = 0;
-	uint32_t connStatus;
-	uint32_t connType;
+	uint32_t connStatus = 0;
+	uint32_t connType = 0;
 
 	be_node  *be_ConnSrcAddr = NULL;
 	be_node  *be_ConnDestAddr = NULL;
@@ -1546,32 +1592,80 @@ void    bdNode::recvPkt(char *msg, int len, struct sockaddr_in addr)
 
 	if (be_ConnSrcAddr)
 	{
-		beMsgGetBdId(be_ConnSrcAddr, connSrcAddr);
+		if (!beMsgGetBdId(be_ConnSrcAddr, connSrcAddr))
+		{
+#ifdef DEBUG_NODE_PARSE
+			std::cerr << "bdNode::recvPkt() Bad CONNECT SrcAddr. Dropping Msg";
+			std::cerr << std::endl;
+#endif
+			be_free(node);
+			return;
+		}
 	}
 
 	if (be_ConnDestAddr)
 	{
-		beMsgGetBdId(be_ConnDestAddr, connDestAddr);
+		if (!beMsgGetBdId(be_ConnDestAddr, connDestAddr))
+		{
+#ifdef DEBUG_NODE_PARSE
+			std::cerr << "bdNode::recvPkt() Bad CONNECT DestAddr. Dropping Msg";
+			std::cerr << std::endl;
+#endif
+			be_free(node);
+			return;
+		}
 	}
 
 	if (be_ConnMode)
 	{
-		beMsgGetUInt32(be_ConnMode, &connMode);
+		if (!beMsgGetUInt32(be_ConnMode, &connMode))
+		{
+#ifdef DEBUG_NODE_PARSE
+			std::cerr << "bdNode::recvPkt() Bad CONNECT Mode. Dropping Msg";
+			std::cerr << std::endl;
+#endif
+			be_free(node);
+			return;
+		}
 	}
 
 	if (be_ConnParam)
 	{
-		beMsgGetUInt32(be_ConnParam, &connParam);
+		if (!beMsgGetUInt32(be_ConnParam, &connParam))
+		{
+#ifdef DEBUG_NODE_PARSE
+			std::cerr << "bdNode::recvPkt() Bad CONNECT Param. Dropping Msg";
+			std::cerr << std::endl;
+#endif
+			be_free(node);
+			return;
+		}
 	}
 
 	if (be_ConnStatus)
 	{
-		beMsgGetUInt32(be_ConnStatus, &connStatus);
+		if (!beMsgGetUInt32(be_ConnStatus, &connStatus))
+		{
+#ifdef DEBUG_NODE_PARSE
+			std::cerr << "bdNode::recvPkt() Bad CONNECT Status. Dropping Msg";
+			std::cerr << std::endl;
+#endif
+			be_free(node);
+			return;
+		}
 	}
 
 	if (be_ConnType)
 	{
-		beMsgGetUInt32(be_ConnType, &connType);
+		if (!beMsgGetUInt32(be_ConnType, &connType))
+		{
+#ifdef DEBUG_NODE_PARSE
+			std::cerr << "bdNode::recvPkt() Bad CONNECT Type. Dropping Msg";
+			std::cerr << std::endl;
+#endif
+			be_free(node);
+			return;
+		}
 	}
 
 
