@@ -646,9 +646,7 @@ void bdNode::addPeer(const bdId *id, uint32_t peerflags)
 				noteMasqueradingPeer(id);
 
 				/* The message is refused; its source address is neither
-				 * filtered nor reported. That address can be forged, also
-				 * for a pong or a reply: nothing checks that a reply answers
-				 * a message sent to it. */
+				 * filtered nor reported: that address can be forged. */
 
 				// DO WE EXPLICITLY NEED TO DO THIS, OR WILL THEY JUST BE DROPPED?
 				//mNodeSpace.remove_badpeer(id);
