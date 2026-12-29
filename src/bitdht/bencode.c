@@ -54,17 +54,51 @@ static be_node *be_alloc(be_type type)
 	return ret;
 }
 
-static long long _be_decode_int(const char **data, long long *data_len)
+/* At most this many lists and dictionaries inside one another. DHT messages
+ * use three. */
+#define BE_MAX_DEPTH 16
+
+static inline void _be_free_str(char *str);
+
+/* Reads a decimal integer. Never reads at or after *data + *data_len.
+ * Returns 1 and moves *data past the digits, or 0 when there is no digit
+ * or the value is outside -(2^63 - 1) .. 2^63 - 1. */
+static int _be_decode_int(const char **data, long long *data_len, long long *value)
 {
-	char *endp;
-	long long ret = strtoll(*data, &endp, 10);
-	*data_len -= (endp - *data);
-	*data = endp;
+	const char *p = *data;
+	long long rem = *data_len;
+	unsigned long long acc = 0;
+	const unsigned long long limit = 0x7fffffffffffffffULL;
+	int negative = 0;
+	int digits = 0;
+
+	if (rem > 0 && *p == '-') {
+		negative = 1;
+		++p;
+		--rem;
+	}
+
+	while (rem > 0 && *p >= '0' && *p <= '9') {
+		unsigned int d = (unsigned int) (*p - '0');
+		if (acc > (limit - d) / 10)
+			return 0;
+		acc = acc * 10 + d;
+		++digits;
+		++p;
+		--rem;
+	}
+
+	if (!digits)
+		return 0;
+
+	*value = negative ? -(long long) acc : (long long) acc;
+	*data = p;
+	*data_len = rem;
 
 #ifdef BE_DEBUG_DECODE
-	fprintf(stderr, "bencode::_be_decode_int(pnt: %p, rem: %lld) = %lld\n", *data, *data_len, ret);
+	fprintf(stderr, "bencode::_be_decode_int(pnt: %p, rem: %lld) = %lld\n", *data, *data_len, *value);
 #endif
-	return ret;
+	return 1;
 }
 
 long long be_str_len(be_node *node)
@@ -80,86 +114,73 @@ static char *_be_decode_str(const char **data, long long *data_len)
 #ifdef BE_DEBUG_DECODE 
 	fprintf(stderr, "bencode::_be_decode_str(pnt: %p, rem: %lld)\n", *data, *data_len);
 #endif
-	long long sllen = _be_decode_int(data, data_len);
-	long slen = sllen;
-	unsigned long len;
-	char *ret = NULL;
+	long long sllen;
+	size_t len;
+	char *_ret;
+	char *ret;
 
-	/* slen is signed, so negative values get rejected */
-	if (sllen < 0)
+	/* a length starts with a digit: no sign */
+	if (*data_len <= 0 || **data < '0' || **data > '9')
+		return NULL;
+
+	if (!_be_decode_int(data, data_len, &sllen))
+		return NULL;
+
+	/* the length is followed by ':' and by that many bytes */
+	if (sllen < 0 || *data_len < 1 || **data != ':' || sllen > *data_len - 1)
 	{
 #ifdef BE_DEBUG_DECODE 
-		fprintf(stderr, "bencode::_be_decode_str() reject bad length\n");
+		fprintf(stderr, "bencode::_be_decode_str() reject bad length or missing :\n");
 #endif
-		return ret;
+		return NULL;
 	}
 
-	/* reject attempts to allocate large values that overflow the
-	 * size_t type which is used with malloc()
-	 */
-	if (sizeof(long long) != sizeof(long))
-		if (sllen != slen)
-		{
-#ifdef BE_DEBUG_DECODE 
-			fprintf(stderr, "bencode::_be_decode_str() reject large_values\n");
-#endif
-			return ret;
-		}
+	len = (size_t) sllen;
 
-	/* make sure we have enough data left */
-	if (sllen > *data_len - 1)
+	_ret = (char *) malloc(sizeof(sllen) + len + 1);
+	if (_ret == NULL)
 	{
-#ifdef BE_DEBUG_DECODE 
-		fprintf(stderr, "bencode::_be_decode_str() reject large_values\n");
-#endif
-		return ret;
+		fprintf(stderr, "(EE) bencode::_be_decode_str(): "
+		                "ERROR. cannot allocate memory for %lu bytes.\n"
+		        , (unsigned long) (len + 1 + sizeof(sllen)));
+		return NULL;
 	}
 
-	/* switch from signed to unsigned so we don't overflow below */
-	len = slen;
-
-	if (**data == ':') {
-		char *_ret = (char *) malloc(sizeof(sllen) + len + 1);
-
-		if(_ret == NULL)
-		{
-			fprintf(stderr, "(EE) bencode::_be_decode_str(): "
-			                "ERROR. cannot allocate memory for %lu bytes.\n"
-			        , len+1+sizeof(sllen) );
-			return ret;
-		}
-
-		memcpy(_ret, &sllen, sizeof(sllen));
-		ret = _ret + sizeof(sllen);
-		memcpy(ret, *data + 1, len);
-		ret[len] = '\0';
-		*data += len + 1;
-		*data_len -= len + 1;
+	memcpy(_ret, &sllen, sizeof(sllen));
+	ret = _ret + sizeof(sllen);
+	memcpy(ret, *data + 1, len);
+	ret[len] = '\0';
+	*data += len + 1;
+	*data_len -= len + 1;
 
 #ifdef BE_DEBUG_DECODE 
-		fprintf(stderr, "bencode::_be_decode_str() read %ld bytes\n", len+1);
+	fprintf(stderr, "bencode::_be_decode_str() read %lu bytes\n", (unsigned long) (len + 1));
 #endif
-	}
-	else
-	{
-#ifdef BE_DEBUG_DECODE 
-		fprintf(stderr, "bencode::_be_decode_str() reject missing :\n");
-#endif
-	}
 	return ret;
 }
 
-static be_node *_be_decode(const char **data, long long *data_len)
+/* Decodes one element. *data_len is the number of bytes left at *data and
+ * no byte is read once it reaches zero. depth is the number of lists and
+ * dictionaries the element is in. */
+static be_node *_be_decode(const char **data, long long *data_len, int depth)
 {
 #ifdef BE_DEBUG_DECODE 
 	fprintf(stderr, "bencode::_be_decode(pnt: %p, rem: %lld)\n", *data, *data_len);
 #endif
 	be_node *ret = NULL;
 
-	if (!*data_len)
+	if (*data_len <= 0)
 	{
 #ifdef BE_DEBUG_DECODE 
-		fprintf(stderr, "bencode::_be_decode() reject invalid datalen\n");
+		fprintf(stderr, "bencode::_be_decode() reject: no data left\n");
+#endif
+		return ret;
+	}
+
+	if ((**data == 'l' || **data == 'd') && depth >= BE_MAX_DEPTH)
+	{
+#ifdef BE_DEBUG_DECODE 
+		fprintf(stderr, "bencode::_be_decode() reject: nested too deep\n");
 #endif
 		return ret;
 	}
@@ -173,15 +194,41 @@ static be_node *_be_decode(const char **data, long long *data_len)
 #endif
 
 			ret = be_alloc(BE_LIST);
+			if (ret == NULL)
+				return NULL;
+
+			/* the array always ends with a NULL entry, be_free() relies on it */
+			ret->val.l = (be_node **) malloc(sizeof(*ret->val.l));
+			if (ret->val.l == NULL)
+			{
+				free(ret);
+				return NULL;
+			}
+			ret->val.l[0] = NULL;
 
 			--(*data_len);
 			++(*data);
-			while (**data != 'e') {
-#ifdef BE_DEBUG_DECODE 
-			fprintf(stderr, "bencode::_be_decode() list get item (%d)\n", i);
-#endif
-				ret->val.l = (be_node **) realloc(ret->val.l, (i + 2) * sizeof(*ret->val.l));
-				ret->val.l[i] = _be_decode(data, data_len);
+			for (;;) {
+				be_node **l;
+
+				if (*data_len <= 0)
+				{
+					/* no closing 'e' */
+					be_free(ret);
+					return NULL;
+				}
+				if (**data == 'e')
+					break;
+
+				l = (be_node **) realloc(ret->val.l, (i + 2) * sizeof(*ret->val.l));
+				if (l == NULL)
+				{
+					be_free(ret);
+					return NULL;
+				}
+				ret->val.l = l;
+				ret->val.l[i + 1] = NULL;
+				ret->val.l[i] = _be_decode(data, data_len, depth + 1);
 				if (ret->val.l[i] == NULL)
 				{
 					/* failed decode - kill decode */
@@ -196,14 +243,6 @@ static be_node *_be_decode(const char **data, long long *data_len)
 			--(*data_len);
 			++(*data);
 
-			/* empty list case. */
-			if (i == 0)
-			{
-				ret->val.l = (be_node **) realloc(ret->val.l, 1 * sizeof(*ret->val.l));
-			}
-
-			ret->val.l[i] = NULL;
-
 			return ret;
 		}
 
@@ -215,81 +254,114 @@ static be_node *_be_decode(const char **data, long long *data_len)
 #endif
 
 			ret = be_alloc(BE_DICT);
+			if (ret == NULL)
+				return NULL;
+
+			/* the array always ends with an entry whose val is NULL, be_free()
+			 * and the lookups rely on it */
+			ret->val.d = (be_dict *) malloc(sizeof(*ret->val.d));
+			if (ret->val.d == NULL)
+			{
+				free(ret);
+				return NULL;
+			}
+			ret->val.d[0].key = NULL;
+			ret->val.d[0].val = NULL;
 
 			--(*data_len);
 			++(*data);
-			while (**data != 'e') {
-#ifdef BE_DEBUG_DECODE 
-			fprintf(stderr, "bencode::_be_decode() dictionary get key (%d)\n", i);
-#endif
-				ret->val.d = (be_dict *) realloc(ret->val.d, (i + 2) * sizeof(*ret->val.d));
-				ret->val.d[i].key = _be_decode_str(data, data_len);
-#ifdef BE_DEBUG_DECODE 
-			fprintf(stderr, "bencode::_be_decode() dictionary get val\n");
-#endif
-				ret->val.d[i  ].val = _be_decode(data, data_len);
-				ret->val.d[i+1].val = NULL ; // ensures termination of loops based on 0x0 value, otherwise, uninitialized 
-													  // memory occurs if(ret->val.d[i].key == 0x0 && ret->val.d[i].val != NULL)
-													  // when calling be_free 8 lines below this point...
+			for (;;) {
+				be_dict *d;
+				char *key;
+				be_node *val;
 
-				if ((ret->val.d[i].key == NULL) || (ret->val.d[i].val == NULL))
+				if (*data_len <= 0)
 				{
-					/* failed decode - kill decode */
-#ifdef BE_DEBUG_DECODE 
-			fprintf(stderr, "bencode::_be_decode() failed dict decode - kill\n");
-#endif
+					/* no closing 'e' */
 					be_free(ret);
 					return NULL;
 				}
+				if (**data == 'e')
+					break;
+
+				d = (be_dict *) realloc(ret->val.d, (i + 2) * sizeof(*ret->val.d));
+				if (d == NULL)
+				{
+					be_free(ret);
+					return NULL;
+				}
+				ret->val.d = d;
+				ret->val.d[i + 1].key = NULL;
+				ret->val.d[i + 1].val = NULL;
+
+				key = _be_decode_str(data, data_len);
+				val = key ? _be_decode(data, data_len, depth + 1) : NULL;
+
+				if (val == NULL)
+				{
+					/* failed decode - kill decode. Entry i stays the end of
+					 * the array, so its key is freed here: be_free() stops
+					 * at the first entry without a value. */
+#ifdef BE_DEBUG_DECODE 
+			fprintf(stderr, "bencode::_be_decode() failed dict decode - kill\n");
+#endif
+					_be_free_str(key);
+					be_free(ret);
+					return NULL;
+				}
+				ret->val.d[i].key = key;
+				ret->val.d[i].val = val;
 				++i;
 			}
 			--(*data_len);
 			++(*data);
 
-			/* empty dictionary case. */
-			if (i == 0)
-			{
-				ret->val.d = (be_dict *) realloc(ret->val.d, 1 * sizeof(*ret->val.d));
-			}
-
-
-			ret->val.d[i].val = NULL;
 			return ret;
 		}
 
 		/* integers */
 		case 'i': {
-			ret = be_alloc(BE_INT);
+			long long value;
 #ifdef BE_DEBUG_DECODE 
 			fprintf(stderr, "bencode::_be_decode() found int\n");
 #endif
 
 			--(*data_len);
 			++(*data);
-			ret->val.i = _be_decode_int(data, data_len);
-			if (**data != 'e')
+			if (!_be_decode_int(data, data_len, &value) || *data_len <= 0 || **data != 'e')
 			{
 #ifdef BE_DEBUG_DECODE 
-				fprintf(stderr, "bencode::_be_decode() reject data != e - kill\n");
+				fprintf(stderr, "bencode::_be_decode() reject bad int or data != e - kill\n");
 #endif
-				be_free(ret);
 				return NULL;
 			}
 			--(*data_len);
 			++(*data);
 
+			ret = be_alloc(BE_INT);
+			if (ret)
+				ret->val.i = value;
 			return ret;
 		}
 
 		/* byte strings */
 		case '0'...'9': {
-			ret = be_alloc(BE_STR);
+			char *str;
 #ifdef BE_DEBUG_DECODE 
 			fprintf(stderr, "bencode::_be_decode() found string\n");
 #endif
 
-			ret->val.s = _be_decode_str(data, data_len);
+			str = _be_decode_str(data, data_len);
+			if (str == NULL)
+				return NULL;
 
+			ret = be_alloc(BE_STR);
+			if (ret == NULL)
+			{
+				_be_free_str(str);
+				return NULL;
+			}
+			ret->val.s = str;
 			return ret;
 		}
 
@@ -307,7 +379,10 @@ static be_node *_be_decode(const char **data, long long *data_len)
 
 be_node *be_decoden(const char *data, long long len)
 {
-	return _be_decode(&data, &len);
+	if (data == NULL || len <= 0)
+		return NULL;
+
+	return _be_decode(&data, &len, 0);
 }
 
 be_node *be_decode(const char *data)
