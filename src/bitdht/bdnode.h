@@ -227,6 +227,8 @@ void	recvPkt(char *msg, int len, struct sockaddr_in addr);
 	void registerOutgoingMsg(bdId *id, bdToken *transId, uint32_t msgType, bdNodeId *aboutId);
 	uint32_t registerIncomingMsg(bdId *id, bdToken *transId, uint32_t msgType, bdNodeId *aboutId);
 
+	/* Is this reply the answer to a query we sent to this address? */
+	bool matchReplyToQuery(const struct sockaddr_in &addr, const bdToken &transId, uint32_t replyType);
 	void cleanupTransIdRegister();
 
 
@@ -260,6 +262,15 @@ void	recvPkt(char *msg, int len, struct sockaddr_in addr);
 	bdHistory mHistory; /* for understanding the DHT */
 
 	bdQueryHistory mQueryHistory; /* for determining old peers */
+
+	/* The queries we sent that are not answered yet, by transaction id */
+	struct bdPendingQuery
+	{
+		struct in_addr mAddr;
+		uint32_t mMsgType;
+		time_t mSentTS;
+	};
+	std::map<std::string, bdPendingQuery> mPendingQueries;
 
 	private:
 
