@@ -123,6 +123,14 @@ void bdNode::setNodeOptions(uint32_t optFlags)
 #define BDNODE_LOW_MSG_RATE	5
 #define BDNODE_TRICKLE_MSG_RATE	3
 
+/* Far above what a busy node sees between two iterations (about one per second) */
+#define BDNODE_MAX_INCOMING_MSGS	5000
+#define BDNODE_MAX_INCOMING_MSG_SIZE	4096
+/* Older queries are discarded, so only a few per cycle can be answered anyway */
+#define BDNODE_MAX_REMOTE_QUERIES	1000
+/* At most 50 pings are sent per iteration */
+#define BDNODE_MAX_POTENTIAL_PEERS	1000
+
 /* So we are setting this up so you can independently update each parameter....
  * if the mask is empty - it'll use the previous parameter.
  *
@@ -551,7 +559,8 @@ void bdNode::checkPotentialPeer(bdId *id, bdId *src)
 
 void bdNode::addPotentialPeer(bdId *id, bdId * /*src*/)
 {
-	mPotentialPeers.push_back(*id);
+	if (mPotentialPeers.size() < BDNODE_MAX_POTENTIAL_PEERS)
+		mPotentialPeers.push_back(*id);
 }
 
         // virtual so manager can do callback.
@@ -835,6 +844,9 @@ int     bdNode::outgoingMsg(struct sockaddr_in *addr, char *msg, int *len)
 
 void    bdNode::incomingMsg(struct sockaddr_in *addr, char *msg, int len)
 {
+	if (len > BDNODE_MAX_INCOMING_MSG_SIZE || mIncomingMsgs.size() >= BDNODE_MAX_INCOMING_MSGS)
+		return;
+
 	/* check against the filter */
     if (mFilterPeers.addrOkay(addr))
 	{
@@ -2280,6 +2292,9 @@ int bdNode::queueQuery(bdId *id, bdNodeId *query, bdToken *transId, uint32_t que
 #ifdef DEBUG_NODE_ACTIONS 
 	std::cerr << "bdnode::queueQuery()" << std::endl;
 #endif
+
+	if (mRemoteQueries.size() >= BDNODE_MAX_REMOTE_QUERIES)
+		return 0;
 
 	mRemoteQueries.push_back(bdRemoteQuery(id, query, transId, query_type));	
 
