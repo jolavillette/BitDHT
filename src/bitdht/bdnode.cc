@@ -334,7 +334,7 @@ void bdNode::reportBadPeerFilter()
 	{
 		std::cerr << "bdNode: over the last " << (now - mBadPeerReportTS) << " s: ";
 		std::cerr << mMasqueradingPeers << " peers announced the id of a friend from another address than the known one (";
-		std::cerr << mMasqueradingIds.size() << " friend ids, " << mMasqueradingAddrs.size() << " addresses, flagged as bad), ";
+		std::cerr << mMasqueradingIds.size() << " friend ids, " << mMasqueradingAddrs.size() << " addresses, refused), ";
 		std::cerr << mStoreEntriesFiltered << " entries of filtered addresses removed from the peer store.";
 		std::cerr << std::endl;
 	}
@@ -558,20 +558,14 @@ void bdNode::checkPotentialPeer(bdId *id, bdId *src)
 #ifdef DEBUG_NODE_MSGS
 				std::cerr << "bdNode::checkPotentialPeer(";
 				mFns->bdPrintId(std::cerr, id);
-				std::cerr << ") MASQUERADING AS KNOWN PEER - FLAGGING AS BAD";
+				std::cerr << ") MASQUERADING AS KNOWN PEER - REFUSED";
 				std::cerr << std::endl;
 #endif
 				noteMasqueradingPeer(id);
 
-				// Stores in queue for later callback and desemination around the network.
-	        		mBadPeerQueue.queuePeer(id, 0);
-
-                    mFilterPeers.addPeerToFilter(id->addr, 0);
-
-				std::list<struct sockaddr_in> filteredIPs;
-                mFilterPeers.filteredIPs(filteredIPs);
-				mStoreEntriesFiltered += mStore.filterIpList(filteredIPs);
-
+				/* This address was read in a reply: its sender chose it, and
+				 * the host at that address may have sent nothing. The entry is
+				 * refused; the address is neither filtered nor reported. */
 				return;
 #endif
 			}
@@ -646,19 +640,15 @@ void bdNode::addPeer(const bdId *id, uint32_t peerflags)
 				std::cerr << "bdNode::addPeer(";
 				mFns->bdPrintId(std::cerr, id);
 				std::cerr << ", " << std::hex << peerflags << std::dec;
-				std::cerr << ") MASQUERADING AS KNOWN PEER - FLAGGING AS BAD";
+				std::cerr << ") MASQUERADING AS KNOWN PEER - REFUSED";
 				std::cerr << std::endl;
 #endif
 				noteMasqueradingPeer(id);
 
-				// Stores in queue for later callback and desemination around the network.
-	        		mBadPeerQueue.queuePeer(id, peerflags);
-
-                    mFilterPeers.addPeerToFilter(id->addr, peerflags);
-
-				std::list<struct sockaddr_in> filteredIPs;
-                mFilterPeers.filteredIPs(filteredIPs);
-				mStoreEntriesFiltered += mStore.filterIpList(filteredIPs);
+				/* The message is refused; its source address is neither
+				 * filtered nor reported. That address can be forged, also
+				 * for a pong or a reply: nothing checks that a reply answers
+				 * a message sent to it. */
 
 				// DO WE EXPLICITLY NEED TO DO THIS, OR WILL THEY JUST BE DROPPED?
 				//mNodeSpace.remove_badpeer(id);
