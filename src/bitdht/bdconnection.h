@@ -291,6 +291,8 @@ class bdConnectManager
 
 	private:
 
+	bool tooManyConnections(const struct sockaddr_in &sender) const;
+
 	std::map<bdProxyTuple, bdConnection> mConnections;
 	std::map<bdNodeId, bdConnectionRequest> mConnectionRequests;
 
