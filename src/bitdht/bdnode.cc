@@ -37,6 +37,8 @@
 
 #include <iostream>
 #include <iomanip>
+#include <exception>
+#include <random>
 
 
 #define BITDHT_QUERY_START_PEERS    10
@@ -44,6 +46,9 @@
 
 #define BITDHT_MAX_REMOTE_QUERY_AGE	3 //  3 seconds, keep it fresh.
 #define MAX_REMOTE_PROCESS_PER_CYCLE	5
+
+#define BDNODE_PENDING_QUERY_PERIOD	30 // secs we wait for the reply to a query.
+#define BDNODE_MAX_PENDING_QUERIES	10000
 
 /****
  * #define USE_HISTORY	1
@@ -241,6 +246,7 @@ void bdNode::shutdownNode()
 
 	/* clear other stuff */
 	mPotentialPeers.clear();
+	mPendingQueries.clear();
 	mStore.clear();
 
 	/* clean up any outgoing messages */
@@ -486,6 +492,8 @@ void bdNode::iteration()
 
 	// Handle Connection loops.
 	mConnMgr->tickConnections();
+
+	cleanupTransIdRegister();
 
 	mAccount.doStats();
 }
@@ -1303,6 +1311,17 @@ void    bdNode::recvPkt(char *msg, int len, struct sockaddr_in addr)
 		return;
 	}
 
+	/* A reply counts only if it answers a query we sent to that address */
+	if (!beQuery && !matchReplyToQuery(addr, transId, beType))
+	{
+#ifdef DEBUG_NODE_PARSE
+		std::cerr << "bdNode::recvPkt() Reply to no query of ours. Dropping Msg";
+		std::cerr << std::endl;
+#endif
+		be_free(node);
+		return;
+	}
+
 	/************************* handle data  (all) **************************/
 
 	/* extract common features */
@@ -1922,7 +1941,8 @@ uint32_t bdNode::parseVersion(bdToken *versionId)
 #endif
 	}
 	
-	uint32_t peerflags = BITDHT_PEER_STATUS_RECV_PONG; /* should have id too */
+	/* RECV_PONG is for msgin_pong() only: a peer that pinged us has not answered us */
+	uint32_t peerflags = 0;
 	if (sameDhtEngine)
 	{
 		peerflags |= BITDHT_PEER_STATUS_DHT_ENGINE; 
@@ -2317,7 +2337,22 @@ void bdNode::genNewToken(bdToken *token)
 
 }
 
-uint32_t transIdCounter = 0;
+/* The replies we accept are recognised by this id: it must not be predictable */
+static uint32_t randomTransId()
+{
+	uint32_t id = bdRandom::random_u32();
+	try
+	{
+		std::random_device rd;
+		id ^= rd();
+	}
+	catch (const std::exception &)
+	{
+		/* no system random source: bdRandom alone */
+	}
+	return id;
+}
+
 void bdNode::genNewTransId(bdToken *token)
 {
 	/* generate message, send to udp */
@@ -2327,7 +2362,7 @@ void bdNode::genNewTransId(bdToken *token)
 #endif
 
 	std::string num;
-	bd_sprintf(num, "%02lx", transIdCounter++);
+	bd_sprintf(num, "%08x", randomTransId());
 	int len = num.size();
 	if (len > BITDHT_TOKEN_MAX_LEN)
 		len = BITDHT_TOKEN_MAX_LEN;
@@ -2362,10 +2397,23 @@ void bdNode::registerOutgoingMsg(bdId *id, bdToken *transId, uint32_t msgType, b
 	mFns->bdPrintId(std::cerr, id);
 	std::cerr << ", " << msgType << ")";
 	std::cerr << std::endl;
-#else
-	(void) id;
-	(void) msgType;
 #endif
+
+	/* the queries that get a reply (connect messages are all queries) */
+	if ((msgType == BITDHT_MSG_TYPE_PING) || (msgType == BITDHT_MSG_TYPE_FIND_NODE) ||
+		(msgType == BITDHT_MSG_TYPE_GET_HASH) || (msgType == BITDHT_MSG_TYPE_POST_HASH))
+	{
+		if (mPendingQueries.size() >= BDNODE_MAX_PENDING_QUERIES)
+		{
+			/* far above normal use: drop any entry, only the memory matters */
+			mPendingQueries.erase(mPendingQueries.begin());
+		}
+
+		bdPendingQuery &query = mPendingQueries[std::string((const char *) transId->data, transId->len)];
+		query.mAddr = id->addr.sin_addr;
+		query.mMsgType = msgType;
+		query.mSentTS = time(NULL);
+	}
 	
 #ifdef USE_HISTORY
 
@@ -2447,9 +2495,45 @@ uint32_t bdNode::registerIncomingMsg(bdId *id, bdToken *transId, uint32_t msgTyp
 	return 0;
 }
 
+bool bdNode::matchReplyToQuery(const struct sockaddr_in &addr, const bdToken &transId, uint32_t replyType)
+{
+	std::map<std::string, bdPendingQuery>::iterator it =
+		mPendingQueries.find(std::string((const char *) transId.data, transId.len));
+
+	/* the port is not compared: a NAT can change it */
+	if ((it == mPendingQueries.end()) || (it->second.mAddr.s_addr != addr.sin_addr.s_addr))
+	{
+		return false;
+	}
+
+	/* a list of nodes only answers a find_node */
+	if ((replyType == BITDHT_MSG_TYPE_REPLY_NODE) && (it->second.mMsgType != BITDHT_MSG_TYPE_FIND_NODE))
+	{
+		return false;
+	}
+
+	/* one reply per query */
+	mPendingQueries.erase(it);
+	return true;
+}
+
+/* Forget the queries that got no reply in time */
 void bdNode::cleanupTransIdRegister()
 {
-	return;
+	time_t oldTS = time(NULL) - BDNODE_PENDING_QUERY_PERIOD;
+
+	std::map<std::string, bdPendingQuery>::iterator it;
+	for(it = mPendingQueries.begin(); it != mPendingQueries.end(); )
+	{
+		if (it->second.mSentTS < oldTS)
+		{
+			mPendingQueries.erase(it++);
+		}
+		else
+		{
+			it++;
+		}
+	}
 }
 
 
