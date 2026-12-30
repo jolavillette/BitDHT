@@ -5,7 +5,7 @@ BitTorrent distributed hash table (DHT): a node announces its address there unde
 a hash, and its friends look that hash up. No central server is involved.
 
 This repository is a fork of [RetroShare/BitDHT](https://github.com/RetroShare/BitDHT).
-Its branch `combo` holds the changes of
+Its branch `bleeding-edge` holds the changes of
 [RetroShare Bleeding Edge](https://github.com/jolavillette/RetroShare), whose build
 downloads the library by itself: you only need this repository to work on it.
 
@@ -13,10 +13,10 @@ downloads the library by itself: you only need this repository to work on it.
 
 | Branch | Content |
 |---|---|
-| `combo` | `master` with our branches merged, rebuilt at each update |
-| `combo-ncs` | `combo` and the bootstrap list built into the library: what Bleeding Edge compiles |
+| `bleeding-edge` | the official code with our branches merged |
+| `combo-ncs` | `bleeding-edge` and the bootstrap list built into the library: what Bleeding Edge compiles |
 | `fix/...`, `feature/...` | one branch per change |
-| `master` | the commit `combo` starts from |
+| `master` | the official code |
 
 ## What it does
 
@@ -40,7 +40,7 @@ downloads the library by itself: you only need this repository to work on it.
 
 You need git, CMake 3.15 or newer and a C++ compiler:
 
-    git clone -b combo https://github.com/jolavillette/BitDHT.git
+    git clone -b bleeding-edge https://github.com/jolavillette/BitDHT.git
     cd BitDHT
     cmake -S . -B build
     cmake --build build
