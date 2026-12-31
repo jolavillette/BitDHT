@@ -2085,7 +2085,14 @@ int bdConnectManager::recvedConnectionRequest(bdId *id, bdId *srcConnAddr, bdId 
 	std::cerr << std::endl;
 #endif
 
-	if (!(mConfigAllowedModes & mode))
+	const bool oneMode = (mode == BITDHT_CONNECT_MODE_DIRECT) || (mode == BITDHT_CONNECT_MODE_PROXY)
+				|| (mode == BITDHT_CONNECT_MODE_RELAY);
+
+	/* only a proxy, which the source asks itself, gets a request for another node */
+	const bool forUs = (destConnAddr->id == mOwnId)
+				|| ((mode != BITDHT_CONNECT_MODE_DIRECT) && (srcConnAddr->id == id->id));
+
+	if (!oneMode || !forUs || !(mConfigAllowedModes & mode))
 	{
 		/* MODE not supported */
 #ifdef DEBUG_NODE_CONNECTION
