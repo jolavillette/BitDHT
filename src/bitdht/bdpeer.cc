@@ -133,7 +133,7 @@ int operator<(const bdId &a, const bdId &b)
 	/* else NodeIds the same - check id addresses */
 	if (a.addr.sin_addr.s_addr < b.addr.sin_addr.s_addr)
 		return 1;
-	if (b.addr.sin_addr.s_addr > a.addr.sin_addr.s_addr)
+	if (b.addr.sin_addr.s_addr < a.addr.sin_addr.s_addr)
 		return 0;
 
 	if (a.addr.sin_port < b.addr.sin_port)

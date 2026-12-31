@@ -58,6 +58,7 @@ uint32_t createConnectionErrorCode(uint32_t userProvided, uint32_t fallback, uin
 bdConnectManager::bdConnectManager(bdNodeId *ownId, bdSpace *space, bdQueryManager *qmgr, bdDhtFunctions *fns, bdNodePublisher *pub)
 	:mOwnId(*ownId), mNodeSpace(space), mQueryMgr(qmgr), mFns(fns), mPub(pub)
 {
+	mRelayMode = BITDHT_RELAYS_OFF;
 	defaultConnectionOptions();
 }
 	

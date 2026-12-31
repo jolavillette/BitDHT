@@ -64,6 +64,7 @@ void bdAccount::incCounter(uint32_t idx, bool out)
 	{
 		std::cerr << "bdAccount::incCounter() Invalid Index";
 		std::cerr << std::endl;
+		return;
 	}
 
 	if (out)

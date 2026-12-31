@@ -269,6 +269,7 @@ int     bdHashSpace::cleanHashSpace(bdNodeId *min, bdNodeId *max, time_t maxAge)
 		{
 			mHashTable.erase(it);
 		}
+		eraseList.pop_front();
 	}
 	return 1;
 }
