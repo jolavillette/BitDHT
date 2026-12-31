@@ -210,11 +210,15 @@ int 	UdpBitDht::getDhtQueryStatus(const bdNodeId *id, bdQuerySummary &query)
 
 bool UdpBitDht::isAddressBanned(const sockaddr_in &raddr)
 {
+	bdStackMutex stack(dhtMtx); /********** MUTEX LOCKED *************/
+
     return mBitDhtManager->addressBanned(raddr) ;
 }
 
 bool UdpBitDht::getListOfBannedIps(std::list<bdFilteredPeer>& ipl)
 {
+	bdStackMutex stack(dhtMtx); /********** MUTEX LOCKED *************/
+
     return mBitDhtManager->getFilteredPeers(ipl) ;
 }
 
