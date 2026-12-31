@@ -34,6 +34,7 @@ public:
 
     int 	reloadFromStore(); /* for restarts */
     int 	reloadFromStore(std::string file);
+    void	setStartFailed(bool failed); /* if so, the next reload takes both files */
     int		filterIpList(const std::list<struct sockaddr_in> &filteredIPs);
     int 	clear();
 
@@ -47,6 +48,7 @@ protected:
     std::string mStoreFileBak;
     std::list<bdPeer> store;
     int mIndex;
+    bool mStartFailed;
     bdDhtFunctions *mFns;
 };
 

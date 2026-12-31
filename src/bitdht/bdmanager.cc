@@ -332,6 +332,7 @@ void bdNodeManager::iteration()
 				{
 					mMode = BITDHT_MGR_STATE_REFRESH;
 					mModeTS = now;
+					mStore.setStartFailed(false);
 				}
 
 				if (modeAge > MAX_FINDSELF_TIME) 
@@ -340,11 +341,13 @@ void bdNodeManager::iteration()
 					{
 						mMode = BITDHT_MGR_STATE_REFRESH;
 						mModeTS = now;
+						mStore.setStartFailed(false);
 					}
 					else
 					{
 						mMode = BITDHT_MGR_STATE_FAILED;
 						mModeTS = now;
+						mStore.setStartFailed(true);
 					}
 				}
 			}

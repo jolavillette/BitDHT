@@ -40,6 +40,7 @@ bdStore::bdStore(std::string file, std::string backupfile, bdDhtFunctions *fns)
 	/* read data from file */
 	mStoreFile = file;
 	mStoreFileBak = backupfile;
+	mStartFailed = false;
 
 	reloadFromStore();
 }
@@ -51,8 +52,33 @@ int bdStore::clear()
 	return 1;
 }
 
+void bdStore::setStartFailed(bool failed)
+{
+	mStartFailed = failed;
+}
+
 int bdStore::reloadFromStore()
 {
+	if (mStartFailed && (mStoreFileBak != ""))
+	{
+		/* the peers of the store may all be gone: one of each file in turn */
+		std::list<bdPeer> others;
+		reloadFromStore(mStoreFileBak);
+		others.swap(store);
+		reloadFromStore(mStoreFile);
+
+		std::list<bdPeer>::iterator it = store.begin();
+		while(!others.empty())
+		{
+			if (it != store.end())
+			{
+				++it;
+			}
+			store.splice(it, others, others.begin());
+		}
+		return !store.empty();
+	}
+
 	int result = reloadFromStore(mStoreFile);
 	if( result != 0 && store.size() > 0){
 		return result;
