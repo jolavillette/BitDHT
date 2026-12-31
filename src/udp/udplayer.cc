@@ -29,8 +29,8 @@
 #include <string.h>
 #include <stdlib.h>
 #include <time.h>
-#ifndef WIN32
-#include <sys/select.h>
+#ifndef _WIN32
+#include <poll.h>
 #endif
 
 /***
@@ -251,7 +251,9 @@ void UdpLayer::recv_loop()
 	}
 
 	int status;
+#ifdef _WIN32
 	struct timeval timeout;
+#endif
 
 	while(1)
 	{
@@ -274,12 +276,20 @@ void UdpLayer::recv_loop()
 				return; // Avoid compiler warning about usage of inbuf after free
 			}
 
+#ifndef _WIN32
+			struct pollfd pfd;
+			pfd.fd = sockfd;
+			pfd.events = POLLIN;
+			pfd.revents = 0;
+			status = poll(&pfd, 1, 500); // 500 ms timeout
+#else
 			fd_set rset;
 			FD_ZERO(&rset);
 			FD_SET(sockfd, &rset);
 			timeout.tv_sec = 0;
 			timeout.tv_usec = 500000; // 500 ms timeout
 			status = select(sockfd+1, &rset, NULL, NULL, &timeout);
+#endif
 			if (status > 0) break; // data available, go read it
 #ifdef DEBUG_UDP_LAYER
 			else if (status < 0) std::cerr << "UdpLayer::recv_loop() Error: "
