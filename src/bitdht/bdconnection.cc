@@ -255,6 +255,17 @@ int bdConnectManager::killConnectionRequest(struct sockaddr_in *laddr, bdNodeId 
 	it->second.mStateTS = now;
 	it->second.mErrCode = BITDHT_CONNECT_ERROR_SOURCE_START |
 				BITDHT_CONNECT_ERROR_USER;
+
+	/* A completed attempt is kept: its START can be received again and needs an ACK. */
+	std::map<bdProxyTuple, bdConnection>::iterator cit;
+	for(cit = mConnections.begin(); cit != mConnections.end(); )
+	{
+		if ((cit->second.mPoint == BD_PROXY_CONNECTION_START_POINT) && (cit->first.destId == *target)
+			&& (cit->second.mState != BITDHT_CONNECTION_COMPLETED))
+			mConnections.erase(cit++);
+		else
+			++cit;
+	}
 	
 	
 #ifdef DEBUG_PROXY_CONNECTION
@@ -1104,9 +1115,15 @@ void bdConnectManager::callbackConnectRequest(bdId *srcId, bdId *proxyId, bdId *
         			std::cerr << std::endl;
 #endif
 
-				time_t now = time(NULL);
-				it->second.mState = BITDHT_CONNREQUEST_EXTCONNECT;
-				it->second.mStateTS = now;
+				/* a cancelled request ends at the next tick. The other DONE ones are in use again. */
+				const bool cancelled = (it->second.mState == BITDHT_CONNREQUEST_DONE) &&
+					((it->second.mErrCode & BITDHT_CONNECT_ERROR_MASK_TYPE) == BITDHT_CONNECT_ERROR_USER);
+
+				if (!cancelled)
+				{
+					it->second.mState = BITDHT_CONNREQUEST_EXTCONNECT;
+					it->second.mStateTS = time(NULL);
+				}
 
 			}
 			else
@@ -1138,6 +1155,10 @@ void bdConnectManager::callbackConnectRequest(bdId *srcId, bdId *proxyId, bdId *
 	}
 	bdConnectionRequest *cr = &(it->second);
 	time_t now = time(NULL);
+
+	/* ended, removed at the next tick: same as not found */
+	if (cr->mState == BITDHT_CONNREQUEST_DONE)
+		return;
 
 	/* what types of cbtype can we get?
 	 *	BITDHT_CONNECT_CB_AUTH    not as START 
