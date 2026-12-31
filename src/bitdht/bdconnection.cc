@@ -49,6 +49,10 @@
 
 #define MAX_NUM_RETRIES 3
 
+/* Connections in progress requested by others. They are kept BD_CONNECTION_MAX_TIMEOUT after their last event. */
+#define MAX_CONNECTIONS_IN_PROGRESS 200
+#define MAX_CONNECTIONS_PER_ADDRESS 20
+
 uint32_t createConnectionErrorCode(uint32_t userProvided, uint32_t fallback, uint32_t point);
 
 /************************************************************************************************************
@@ -2069,6 +2073,28 @@ int bdConnectManager::cleanConnectionBySender(bdId *sender, bdId *src, bdId *des
 ************************************************************************************************************/
 
 
+/* Connections started by this node are not counted: they must not prevent others from reaching it. */
+bool bdConnectManager::tooManyConnections(const struct sockaddr_in &sender) const
+{
+	int total = 0;
+	int fromSender = 0;
+	std::map<bdProxyTuple, bdConnection>::const_iterator it;
+	for(it = mConnections.begin(); it != mConnections.end(); it++)
+	{
+		if (it->second.mPoint == BD_PROXY_CONNECTION_START_POINT)
+			continue;
+
+		total++;
+
+		/* the sender is the source, or the proxy when we are the end point of a proxy connection */
+		if ((it->second.mSrcId.addr.sin_addr.s_addr == sender.sin_addr.s_addr) ||
+		    (it->second.mProxyId.addr.sin_addr.s_addr == sender.sin_addr.s_addr))
+			fromSender++;
+	}
+	return total >= MAX_CONNECTIONS_IN_PROGRESS || fromSender >= MAX_CONNECTIONS_PER_ADDRESS;
+}
+
+
 /* This function is triggered by a CONNECT_REQUEST message.
  * it will occur on both the Proxy/Dest in the case of a Proxy (PROXY | RELAY) and on the Dest (DIRECT) nodes.
  *
@@ -2134,6 +2160,22 @@ int bdConnectManager::recvedConnectionRequest(bdId *id, bdId *srcConnAddr, bdId 
 		/* reply existing connection */
 		int pos = determinePosition(&(id->id), &(srcConnAddr->id), &(destConnAddr->id));
 		uint32_t status = createConnectionErrorCode(0, BITDHT_CONNECT_ERROR_DUPLICATE, pos);
+
+		int msgtype = BITDHT_MSG_TYPE_CONNECT_REPLY;
+		int param = 0;
+		mPub->send_connect_msg(id, msgtype, srcConnAddr, destConnAddr, mode, param, status);
+		return 0;
+	}
+
+	if (tooManyConnections(id->addr))
+	{
+#ifdef DEBUG_NODE_CONNECTION
+		std::cerr << "bdConnectManager::recvedConnectionRequest() Too many connections in progress. Replying NO";
+		std::cerr << std::endl;
+#endif
+
+		int pos = determinePosition(&(id->id), &(srcConnAddr->id), &(destConnAddr->id));
+		uint32_t status = createConnectionErrorCode(0, BITDHT_CONNECT_ERROR_OVERLOADED, pos);
 
 		int msgtype = BITDHT_MSG_TYPE_CONNECT_REPLY;
 		int param = 0;
