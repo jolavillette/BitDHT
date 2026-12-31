@@ -48,6 +48,7 @@
 #define BITDHT_CR_PAUSE_START_PERIOD 10
 
 #define MAX_NUM_RETRIES 3
+#define MAX_NUM_WAITS 6
 
 uint32_t createConnectionErrorCode(uint32_t userProvided, uint32_t fallback, uint32_t point);
 
@@ -790,7 +791,28 @@ void bdConnectManager::iterateConnectionRequests()
 
 			/* kick off the connection if possible */
 			// goes to BITDHT_CONNREQUEST_INPROGRESS;
-			if (!startConnectionAttempt(&(it->second)))
+			if (!it->second.mGoodProxies.empty() && (it->second.mWaits < MAX_NUM_WAITS)
+				&& findSimilarConnection(&(it->second.mTarget), &mOwnId))
+			{
+				/* the target is connecting to us: wait, and keep the proxies */
+				it->second.mWaits++;
+				it->second.mState = BITDHT_CONNREQUEST_PAUSED;
+				it->second.mStateTS = now;
+				it->second.mPauseTS = now + BITDHT_CR_PAUSE_START_PERIOD;
+			}
+			else if (startConnectionAttempt(&(it->second)))
+			{
+				/* nothing more to do until the answer */
+			}
+			else if (!it->second.mGoodProxies.empty())
+			{
+				/* this proxy cannot be used, there are others */
+				it->second.mPeersTried.push_back(bdProxyId(it->second.mCurrentAttempt, it->second.mCurrentSrcType, BITDHT_CONNECT_ERROR_GENERIC));
+				it->second.mState = BITDHT_CONNREQUEST_PAUSED;
+				it->second.mStateTS = now;
+				it->second.mPauseTS = now + BITDHT_CR_PAUSE_SHORT_PERIOD;
+			}
+			else
 			{
 #ifdef DEBUG_NODE_CONNECTION
 				// FAILS if proxy is bad / nonexistent
@@ -800,8 +822,10 @@ void bdConnectManager::iterateConnectionRequests()
 				std::cerr << std::endl;
 #endif
 
-				it->second.mErrCode = BITDHT_CONNECT_ERROR_SOURCE_START |
-							BITDHT_CONNECT_ERROR_OUTOFPROXY;
+				/* the last answer received was DUPLICATE: the application has to know that it can try again */
+				if ((it->second.mErrCode & BITDHT_CONNECT_ERROR_MASK_TYPE) != BITDHT_CONNECT_ERROR_DUPLICATE)
+					it->second.mErrCode = BITDHT_CONNECT_ERROR_SOURCE_START |
+								BITDHT_CONNECT_ERROR_OUTOFPROXY;
 				it->second.mState = BITDHT_CONNREQUEST_DONE;
 				it->second.mStateTS = now;
 
@@ -825,8 +849,10 @@ void bdConnectManager::iterateConnectionRequests()
 					std::cerr << std::endl;
 #endif
 
-					it->second.mErrCode = BITDHT_CONNECT_ERROR_SOURCE_START |
-								BITDHT_CONNECT_ERROR_OUTOFPROXY;
+					/* same as above for DUPLICATE */
+					if ((it->second.mErrCode & BITDHT_CONNECT_ERROR_MASK_TYPE) != BITDHT_CONNECT_ERROR_DUPLICATE)
+						it->second.mErrCode = BITDHT_CONNECT_ERROR_SOURCE_START |
+									BITDHT_CONNECT_ERROR_OUTOFPROXY;
 					it->second.mState = BITDHT_CONNREQUEST_DONE;
 					it->second.mStateTS = now;
 				}
@@ -863,6 +889,8 @@ void bdConnectManager::iterateConnectionRequests()
 #endif
 				
 				/* timeout and restart */
+				it->second.mPeersTried.push_back(bdProxyId(it->second.mCurrentAttempt, it->second.mCurrentSrcType, BITDHT_CONNECT_ERROR_TIMEOUT));
+				it->second.mErrCode = BITDHT_CONNECT_ERROR_SOURCE_START | BITDHT_CONNECT_ERROR_TIMEOUT;
 				it->second.mState = BITDHT_CONNREQUEST_PAUSED;
 				it->second.mStateTS = now;
 				it->second.mPauseTS = now + BITDHT_CR_PAUSE_SHORT_PERIOD;
@@ -1308,11 +1336,12 @@ void bdConnectManager::callbackConnectRequest(bdId *srcId, bdId *proxyId, bdId *
 
 #ifdef DEBUG_NODE_CONNECTION
 	        			std::cerr << "bdConnectManager::callbackConnectRequest() ";
-					std::cerr << " DUPLICATE, fatal";
+					std::cerr << " DUPLICATE, fatal unless a proxy says it";
        		 			std::cerr << std::endl;
 #endif
 
-					fatal = true;
+					/* the proxy has our earlier attempt, or the target is connecting to us through it: another one can be used */
+					fatal = (errsrc != BITDHT_CONNECT_ERROR_SOURCE_MID);
 					//recycle = true;
 				}	
 					break;
@@ -3103,6 +3132,7 @@ int bdConnectionRequest::setupDirectConnection(struct sockaddr_in *laddr, bdNode
 	mLocalAddr = *laddr;
 	mMode = BITDHT_CONNECT_MODE_DIRECT;
 	mRecycled = 0;
+	mWaits = 0;
 	mErrCode = 0;
 
 	mDelay = 0;
@@ -3120,6 +3150,7 @@ int bdConnectionRequest::setupProxyConnection(struct sockaddr_in *laddr, bdNodeI
 	mLocalAddr = *laddr;
 	mMode = mode;
 	mRecycled = 0;
+	mWaits = 0;
 	mErrCode = 0;
 
 	mDelay = delay;
