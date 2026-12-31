@@ -103,9 +103,28 @@ void bdConnectManager::shutdownConnections()
 	printConnections();
 #endif
 
-	mConnectionRequests.clear();
 	mConnections.clear();
 
+	/* the application waits for the end of its requests */
+	std::map<bdNodeId, bdConnectionRequest> requests;
+	requests.swap(mConnectionRequests);
+
+	std::map<bdNodeId, bdConnectionRequest>::iterator it;
+	for(it = requests.begin(); it != requests.end(); it++)
+	{
+		int errcode = BITDHT_CONNECT_ERROR_SOURCE_START | BITDHT_CONNECT_ERROR_TEMPUNAVAIL;
+		if (it->second.mState == BITDHT_CONNREQUEST_DONE)
+			errcode = it->second.mErrCode;
+
+		bdId srcId;
+		bdId proxyId;
+		bdId destId;
+
+		destId.id = it->second.mTarget;
+		callbackConnect(&srcId, &proxyId, &destId, it->second.mMode,
+				BD_PROXY_CONNECTION_START_POINT, 0,
+				BITDHT_CONNECT_CB_REQUEST, errcode);
+	}
 }
 
 void bdConnectManager::printConnections()
