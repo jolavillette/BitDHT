@@ -379,6 +379,20 @@ int bdQuery::addClosestPeer(const bdId *id, uint32_t mode)
 		}
 	}
 
+	/* the list is short: a peer that has not answered would push out one that
+	 * has. Only the target itself enters before, to be asked at once, one
+	 * address at a time */
+	if (!(mode & (BITDHT_PEER_STATUS_RECV_PONG | BITDHT_PEER_STATUS_RECV_NODES)))
+	{
+		if (!(id->id == mId))
+			return 0;
+
+		eit = mClosest.upper_bound(dist);
+		for(it = mClosest.lower_bound(dist); it != eit; it++)
+			if (it->second.mLastRecvTime == 0)
+				return 0;
+	}
+
 	/* trim it back */
 	while(mClosest.size() > (uint32_t) (mClosestListSize - 1))
 	{
