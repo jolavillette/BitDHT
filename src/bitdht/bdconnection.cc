@@ -64,6 +64,22 @@ bdConnectManager::bdConnectManager(bdNodeId *ownId, bdSpace *space, bdQueryManag
 
 
 
+/* received from a relay, bytes per second. 0 would mean no limit for the application. */
+static int boundedBandwidth(int bandwidth)
+{
+	const int DEFAULT_BANDWIDTH = 1024;
+	const int MAX_BANDWIDTH = 10 * 1024 * 1024;
+	return (bandwidth <= 0) ? DEFAULT_BANDWIDTH : (bandwidth > MAX_BANDWIDTH) ? MAX_BANDWIDTH : bandwidth;
+}
+
+/* a delay (seconds) received from another node */
+static int boundedDelay(int delay)
+{
+	const int MAX_DELAY = 100;
+	return (delay < 0) ? 0 : (delay > MAX_DELAY) ? MAX_DELAY : delay;
+}
+
+
 void bdConnectManager::defaultConnectionOptions()
 {
 	/* by default we want to help people proxy connections.
@@ -2221,7 +2237,7 @@ int bdConnectManager::recvedConnectionRequest(bdId *id, bdId *srcConnAddr, bdId 
 				std::cerr << std::endl;
 #endif
 
-				conn->ConnectionRequestProxy(id, srcConnAddr, &mOwnId, &destId, mode, delay);
+				conn->ConnectionRequestProxy(id, srcConnAddr, &mOwnId, &destId, mode, boundedDelay(delay));
 
 				/* ALLOW AUTO AUTH for MID Proxy Connections. */
 				if ((mConfigAutoProxy) && (mode == BITDHT_CONNECT_MODE_PROXY))
@@ -2388,7 +2404,7 @@ int bdConnectManager::recvedConnectionReply(bdId *id, bdId *srcConnAddr, bdId *d
 #endif
 
 				/* Upgrade Connection to Finishing Mode */
-				conn->upgradeProxyConnectionToFinish(id, srcConnAddr, destConnAddr, mode, delay, status);
+				conn->upgradeProxyConnectionToFinish(id, srcConnAddr, destConnAddr, mode, boundedDelay(delay), status);
 
 				/* do Callback for Pending Connection */
 				/* DONT CALLBACK in AutoProxy Mode: (PROXY & mConfigAutoProxy) */
@@ -2512,7 +2528,8 @@ int bdConnectManager::recvedConnectionStart(bdId *id, bdId *srcConnAddr, bdId *d
 		std::cerr << std::endl;
 #endif
 
-		int param = delayOrBandwidth;
+		int param = (conn->mMode != BITDHT_CONNECT_MODE_RELAY) ? boundedDelay(delayOrBandwidth)
+				: boundedBandwidth(delayOrBandwidth);
 		int bandwidth = 0;
 		int delay = 0;
 		if (conn->mMode == BITDHT_CONNECT_MODE_RELAY)
