@@ -80,6 +80,7 @@ bdNode::bdNode(bdNodeId *ownId, std::string dhtVersion, const std::string& bootf
 		  mOwnId(*ownId), mDhtVersion(dhtVersion), mStore(bootfile, bootfilebak, fns), mFns(fns),
           mFriendList(ownId), mHistory(HISTORY_PERIOD)
 {
+	mRelayMode = BITDHT_RELAYS_OFF;
 	init(); /* (uses this pointers) stuff it - do it here! */
 }
 
@@ -710,7 +711,8 @@ void bdNode::addPeer(const bdId *id, uint32_t peerflags)
 	peer.mPeerId = *id;
 	peer.mPeerFlags = peerflags;
 	peer.mLastRecvTime = time(NULL);
-	mStore.addStore(&peer);
+	if (peerflags & (BITDHT_PEER_STATUS_RECV_PONG | BITDHT_PEER_STATUS_RECV_NODES))
+		mStore.addStore(&peer);
 
 	// Finally we pass to connections for them to use.
 	mConnMgr->updatePotentialConnectionProxy(id, peerflags);
@@ -1222,10 +1224,19 @@ void    bdNode::sendPkt(char *msg, int len, struct sockaddr_in addr)
 	//fprintf(stderr, "bdNode::sendPkt(%d) to %s:%d\n", 
 	//		len, inet_ntoa(addr.sin_addr), htons(addr.sin_port));
 
+	/* the message could not be built */
+	if (len <= 0)
+		return;
+
 	/* filter outgoing packets */
         if (mFilterPeers.addrOkay(&addr))
 	{
 		bdNodeNetMsg *bdmsg = new bdNodeNetMsg(msg, len, &addr);
+		if (bdmsg->data == NULL)
+		{
+			delete bdmsg;
+			return;
+		}
 		//bdmsg->print(std::cerr);
 		mOutgoingMsgs.push_back(bdmsg);
 		//bdmsg->print(std::cerr);

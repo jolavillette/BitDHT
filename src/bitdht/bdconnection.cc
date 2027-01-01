@@ -48,6 +48,7 @@
 #define BITDHT_CR_PAUSE_START_PERIOD 10
 
 #define MAX_NUM_RETRIES 3
+#define MAX_NUM_WAITS 6
 
 /* Connections in progress requested by others. They are kept BD_CONNECTION_MAX_TIMEOUT after their last event. */
 #define MAX_CONNECTIONS_IN_PROGRESS 200
@@ -62,10 +63,27 @@ uint32_t createConnectionErrorCode(uint32_t userProvided, uint32_t fallback, uin
 bdConnectManager::bdConnectManager(bdNodeId *ownId, bdSpace *space, bdQueryManager *qmgr, bdDhtFunctions *fns, bdNodePublisher *pub)
 	:mOwnId(*ownId), mNodeSpace(space), mQueryMgr(qmgr), mFns(fns), mPub(pub)
 {
+	mRelayMode = BITDHT_RELAYS_OFF;
 	defaultConnectionOptions();
 }
 	
 
+
+
+/* received from a relay, bytes per second. 0 would mean no limit for the application. */
+static int boundedBandwidth(int bandwidth)
+{
+	const int DEFAULT_BANDWIDTH = 1024;
+	const int MAX_BANDWIDTH = 10 * 1024 * 1024;
+	return (bandwidth <= 0) ? DEFAULT_BANDWIDTH : (bandwidth > MAX_BANDWIDTH) ? MAX_BANDWIDTH : bandwidth;
+}
+
+/* a delay (seconds) received from another node */
+static int boundedDelay(int delay)
+{
+	const int MAX_DELAY = 100;
+	return (delay < 0) ? 0 : (delay > MAX_DELAY) ? MAX_DELAY : delay;
+}
 
 
 void bdConnectManager::defaultConnectionOptions()
@@ -107,9 +125,28 @@ void bdConnectManager::shutdownConnections()
 	printConnections();
 #endif
 
-	mConnectionRequests.clear();
 	mConnections.clear();
 
+	/* the application waits for the end of its requests */
+	std::map<bdNodeId, bdConnectionRequest> requests;
+	requests.swap(mConnectionRequests);
+
+	std::map<bdNodeId, bdConnectionRequest>::iterator it;
+	for(it = requests.begin(); it != requests.end(); it++)
+	{
+		int errcode = BITDHT_CONNECT_ERROR_SOURCE_START | BITDHT_CONNECT_ERROR_TEMPUNAVAIL;
+		if (it->second.mState == BITDHT_CONNREQUEST_DONE)
+			errcode = it->second.mErrCode;
+
+		bdId srcId;
+		bdId proxyId;
+		bdId destId;
+
+		destId.id = it->second.mTarget;
+		callbackConnect(&srcId, &proxyId, &destId, it->second.mMode,
+				BD_PROXY_CONNECTION_START_POINT, 0,
+				BITDHT_CONNECT_CB_REQUEST, errcode);
+	}
 }
 
 void bdConnectManager::printConnections()
@@ -259,6 +296,17 @@ int bdConnectManager::killConnectionRequest(struct sockaddr_in *laddr, bdNodeId 
 	it->second.mStateTS = now;
 	it->second.mErrCode = BITDHT_CONNECT_ERROR_SOURCE_START |
 				BITDHT_CONNECT_ERROR_USER;
+
+	/* A completed attempt is kept: its START can be received again and needs an ACK. */
+	std::map<bdProxyTuple, bdConnection>::iterator cit;
+	for(cit = mConnections.begin(); cit != mConnections.end(); )
+	{
+		if ((cit->second.mPoint == BD_PROXY_CONNECTION_START_POINT) && (cit->first.destId == *target)
+			&& (cit->second.mState != BITDHT_CONNECTION_COMPLETED))
+			mConnections.erase(cit++);
+		else
+			++cit;
+	}
 	
 	
 #ifdef DEBUG_PROXY_CONNECTION
@@ -794,7 +842,28 @@ void bdConnectManager::iterateConnectionRequests()
 
 			/* kick off the connection if possible */
 			// goes to BITDHT_CONNREQUEST_INPROGRESS;
-			if (!startConnectionAttempt(&(it->second)))
+			if (!it->second.mGoodProxies.empty() && (it->second.mWaits < MAX_NUM_WAITS)
+				&& findSimilarConnection(&(it->second.mTarget), &mOwnId))
+			{
+				/* the target is connecting to us: wait, and keep the proxies */
+				it->second.mWaits++;
+				it->second.mState = BITDHT_CONNREQUEST_PAUSED;
+				it->second.mStateTS = now;
+				it->second.mPauseTS = now + BITDHT_CR_PAUSE_START_PERIOD;
+			}
+			else if (startConnectionAttempt(&(it->second)))
+			{
+				/* nothing more to do until the answer */
+			}
+			else if (!it->second.mGoodProxies.empty())
+			{
+				/* this proxy cannot be used, there are others */
+				it->second.mPeersTried.push_back(bdProxyId(it->second.mCurrentAttempt, it->second.mCurrentSrcType, BITDHT_CONNECT_ERROR_GENERIC));
+				it->second.mState = BITDHT_CONNREQUEST_PAUSED;
+				it->second.mStateTS = now;
+				it->second.mPauseTS = now + BITDHT_CR_PAUSE_SHORT_PERIOD;
+			}
+			else
 			{
 #ifdef DEBUG_NODE_CONNECTION
 				// FAILS if proxy is bad / nonexistent
@@ -804,8 +873,10 @@ void bdConnectManager::iterateConnectionRequests()
 				std::cerr << std::endl;
 #endif
 
-				it->second.mErrCode = BITDHT_CONNECT_ERROR_SOURCE_START |
-							BITDHT_CONNECT_ERROR_OUTOFPROXY;
+				/* the last answer received was DUPLICATE: the application has to know that it can try again */
+				if ((it->second.mErrCode & BITDHT_CONNECT_ERROR_MASK_TYPE) != BITDHT_CONNECT_ERROR_DUPLICATE)
+					it->second.mErrCode = BITDHT_CONNECT_ERROR_SOURCE_START |
+								BITDHT_CONNECT_ERROR_OUTOFPROXY;
 				it->second.mState = BITDHT_CONNREQUEST_DONE;
 				it->second.mStateTS = now;
 
@@ -829,8 +900,10 @@ void bdConnectManager::iterateConnectionRequests()
 					std::cerr << std::endl;
 #endif
 
-					it->second.mErrCode = BITDHT_CONNECT_ERROR_SOURCE_START |
-								BITDHT_CONNECT_ERROR_OUTOFPROXY;
+					/* same as above for DUPLICATE */
+					if ((it->second.mErrCode & BITDHT_CONNECT_ERROR_MASK_TYPE) != BITDHT_CONNECT_ERROR_DUPLICATE)
+						it->second.mErrCode = BITDHT_CONNECT_ERROR_SOURCE_START |
+									BITDHT_CONNECT_ERROR_OUTOFPROXY;
 					it->second.mState = BITDHT_CONNREQUEST_DONE;
 					it->second.mStateTS = now;
 				}
@@ -867,6 +940,8 @@ void bdConnectManager::iterateConnectionRequests()
 #endif
 				
 				/* timeout and restart */
+				it->second.mPeersTried.push_back(bdProxyId(it->second.mCurrentAttempt, it->second.mCurrentSrcType, BITDHT_CONNECT_ERROR_TIMEOUT));
+				it->second.mErrCode = BITDHT_CONNECT_ERROR_SOURCE_START | BITDHT_CONNECT_ERROR_TIMEOUT;
 				it->second.mState = BITDHT_CONNREQUEST_PAUSED;
 				it->second.mStateTS = now;
 				it->second.mPauseTS = now + BITDHT_CR_PAUSE_SHORT_PERIOD;
@@ -1108,9 +1183,15 @@ void bdConnectManager::callbackConnectRequest(bdId *srcId, bdId *proxyId, bdId *
         			std::cerr << std::endl;
 #endif
 
-				time_t now = time(NULL);
-				it->second.mState = BITDHT_CONNREQUEST_EXTCONNECT;
-				it->second.mStateTS = now;
+				/* a cancelled request ends at the next tick. The other DONE ones are in use again. */
+				const bool cancelled = (it->second.mState == BITDHT_CONNREQUEST_DONE) &&
+					((it->second.mErrCode & BITDHT_CONNECT_ERROR_MASK_TYPE) == BITDHT_CONNECT_ERROR_USER);
+
+				if (!cancelled)
+				{
+					it->second.mState = BITDHT_CONNREQUEST_EXTCONNECT;
+					it->second.mStateTS = time(NULL);
+				}
 
 			}
 			else
@@ -1142,6 +1223,10 @@ void bdConnectManager::callbackConnectRequest(bdId *srcId, bdId *proxyId, bdId *
 	}
 	bdConnectionRequest *cr = &(it->second);
 	time_t now = time(NULL);
+
+	/* ended, removed at the next tick: same as not found */
+	if (cr->mState == BITDHT_CONNREQUEST_DONE)
+		return;
 
 	/* what types of cbtype can we get?
 	 *	BITDHT_CONNECT_CB_AUTH    not as START 
@@ -1312,11 +1397,12 @@ void bdConnectManager::callbackConnectRequest(bdId *srcId, bdId *proxyId, bdId *
 
 #ifdef DEBUG_NODE_CONNECTION
 	        			std::cerr << "bdConnectManager::callbackConnectRequest() ";
-					std::cerr << " DUPLICATE, fatal";
+					std::cerr << " DUPLICATE, fatal unless a proxy says it";
        		 			std::cerr << std::endl;
 #endif
 
-					fatal = true;
+					/* the proxy has our earlier attempt, or the target is connecting to us through it: another one can be used */
+					fatal = (errsrc != BITDHT_CONNECT_ERROR_SOURCE_MID);
 					//recycle = true;
 				}	
 					break;
@@ -2111,7 +2197,14 @@ int bdConnectManager::recvedConnectionRequest(bdId *id, bdId *srcConnAddr, bdId 
 	std::cerr << std::endl;
 #endif
 
-	if (!(mConfigAllowedModes & mode))
+	const bool oneMode = (mode == BITDHT_CONNECT_MODE_DIRECT) || (mode == BITDHT_CONNECT_MODE_PROXY)
+				|| (mode == BITDHT_CONNECT_MODE_RELAY);
+
+	/* only a proxy, which the source asks itself, gets a request for another node */
+	const bool forUs = (destConnAddr->id == mOwnId)
+				|| ((mode != BITDHT_CONNECT_MODE_DIRECT) && (srcConnAddr->id == id->id));
+
+	if (!oneMode || !forUs || !(mConfigAllowedModes & mode))
 	{
 		/* MODE not supported */
 #ifdef DEBUG_NODE_CONNECTION
@@ -2227,8 +2320,10 @@ int bdConnectManager::recvedConnectionRequest(bdId *id, bdId *srcConnAddr, bdId 
 			int numNodes = 10;
 			std::list<bdId> matchingIds;
 
+#ifdef DEBUG_NODE_CONNECTION
 			std::cerr << "bdConnectManager::recvedConnectionRequest() WARNING searching for \"VERSION\" flag... TO FIX LATER";
 			std::cerr << std::endl;
+#endif
 
 			uint32_t with_flag = BITDHT_PEER_STATUS_DHT_ENGINE_VERSION;
 			//BITDHT_PEER_STATUS_DHT_APPL | BITDHT_PEER_STATUS_DHT_APPL_VERSION);
@@ -2246,8 +2341,10 @@ int bdConnectManager::recvedConnectionRequest(bdId *id, bdId *srcConnAddr, bdId 
 				if (matchingIds.size() > 1)
 				{
 					/* WARNING multiple matches */
+#ifdef DEBUG_NODE_CONNECTION
 					std::cerr << "bdConnectManager::recvedConnectionRequest() WARNING Found Multiple Matching Destination Addr";
 					std::cerr << std::endl;
+#endif
 				}
 
 				proxyOk = true;
@@ -2263,7 +2360,7 @@ int bdConnectManager::recvedConnectionRequest(bdId *id, bdId *srcConnAddr, bdId 
 				std::cerr << std::endl;
 #endif
 
-				conn->ConnectionRequestProxy(id, srcConnAddr, &mOwnId, &destId, mode, delay);
+				conn->ConnectionRequestProxy(id, srcConnAddr, &mOwnId, &destId, mode, boundedDelay(delay));
 
 				/* ALLOW AUTO AUTH for MID Proxy Connections. */
 				if ((mConfigAutoProxy) && (mode == BITDHT_CONNECT_MODE_PROXY))
@@ -2347,15 +2444,27 @@ int bdConnectManager::recvedConnectionReply(bdId *id, bdId *srcConnAddr, bdId *d
 {
 	/* retrieve existing connection data */
 	bdConnection *conn = findExistingConnectionBySender(id, srcConnAddr, destConnAddr);
-	if (!conn)
+	if (!conn || !conn->isPeerAddress(id))
 	{
 		/* ERROR */
 #ifdef DEBUG_NODE_CONNECTION
-		std::cerr << "bdConnectManager::recvedConnectionReply() ERROR NO EXISTING CONNECTION";
+		std::cerr << "bdConnectManager::recvedConnectionReply() ERROR NO EXISTING CONNECTION WITH THIS PEER";
 		std::cerr << std::endl;
 #endif
 		return 0;
 	}
+
+	/* the answer of a proxy connection is the one of the dest */
+	if ((conn->mPoint == BD_PROXY_CONNECTION_MID_POINT) && !(id->id == conn->mDestId.id))
+		return 0;
+
+	/* only the first one counts: it can be repeated by the network */
+	if ((conn->mPoint == BD_PROXY_CONNECTION_MID_POINT) && (conn->mState != BITDHT_CONNECTION_WAITING_REPLY))
+		return 0;
+
+	/* too late to refuse: the START has been received */
+	if ((conn->mPoint == BD_PROXY_CONNECTION_START_POINT) && (conn->mState == BITDHT_CONNECTION_COMPLETED))
+		return 0;
 
 	switch(conn->mPoint)
 	{
@@ -2387,10 +2496,12 @@ int bdConnectManager::recvedConnectionReply(bdId *id, bdId *srcConnAddr, bdId *d
 			else
 			{
 				/* ERROR in protocol */
+#ifdef DEBUG_NODE_CONNECTION
 				std::cerr << "bdConnectManager::recvedConnectionReply() ERROR Unexpected Message, Killing It: ";
 				std::cerr << std::endl;
 				std::cerr << *conn;
 				std::cerr << std::endl;
+#endif
 				errCode = createConnectionErrorCode(0, BITDHT_CONNECT_ERROR_PROTOCOL, conn->mPoint );
 			}
 
@@ -2430,7 +2541,7 @@ int bdConnectManager::recvedConnectionReply(bdId *id, bdId *srcConnAddr, bdId *d
 #endif
 
 				/* Upgrade Connection to Finishing Mode */
-				conn->upgradeProxyConnectionToFinish(id, srcConnAddr, destConnAddr, mode, delay, status);
+				conn->upgradeProxyConnectionToFinish(id, srcConnAddr, destConnAddr, mode, boundedDelay(delay), status);
 
 				/* do Callback for Pending Connection */
 				/* DONT CALLBACK in AutoProxy Mode: (PROXY & mConfigAutoProxy) */
@@ -2506,11 +2617,11 @@ int bdConnectManager::recvedConnectionStart(bdId *id, bdId *srcConnAddr, bdId *d
 
 	/* retrieve existing connection data */
 	bdConnection *conn = findExistingConnectionBySender(id, srcConnAddr, destConnAddr);
-	if (!conn)
+	if (!conn || !conn->isPeerAddress(id))
 	{
 		/* ERROR */
 #ifdef DEBUG_NODE_CONNECTION
-		std::cerr << "bdConnectManager::recvedConnectionStart() ERROR NO EXISTING CONNECTION";
+		std::cerr << "bdConnectManager::recvedConnectionStart() ERROR NO EXISTING CONNECTION WITH THIS PEER";
 		std::cerr << std::endl;
 #endif
 		return 0;
@@ -2519,8 +2630,10 @@ int bdConnectManager::recvedConnectionStart(bdId *id, bdId *srcConnAddr, bdId *d
 
 	if (conn->mPoint == BD_PROXY_CONNECTION_MID_POINT)
 	{
+#ifdef DEBUG_NODE_CONNECTION
 		std::cerr << "bdConnectManager::recvedConnectionStart() ERROR We Are Connection MID Point";
 		std::cerr << std::endl;
+#endif
 		/* ERROR */
 	}
 
@@ -2528,8 +2641,10 @@ int bdConnectManager::recvedConnectionStart(bdId *id, bdId *srcConnAddr, bdId *d
 	if ((conn->mState != BITDHT_CONNECTION_WAITING_START) && (conn->mState != BITDHT_CONNECTION_COMPLETED))
 	{
 		/* ERROR */
+#ifdef DEBUG_NODE_CONNECTION
 		std::cerr << "bdConnectManager::recvedConnectionStart() ERROR State != WAITING_START && != COMPLETED";
 		std::cerr << std::endl;
+#endif
 
 		return 0;
 	}
@@ -2554,7 +2669,8 @@ int bdConnectManager::recvedConnectionStart(bdId *id, bdId *srcConnAddr, bdId *d
 		std::cerr << std::endl;
 #endif
 
-		int param = delayOrBandwidth;
+		int param = (conn->mMode != BITDHT_CONNECT_MODE_RELAY) ? boundedDelay(delayOrBandwidth)
+				: boundedBandwidth(delayOrBandwidth);
 		int bandwidth = 0;
 		int delay = 0;
 		if (conn->mMode == BITDHT_CONNECT_MODE_RELAY)
@@ -2616,11 +2732,11 @@ int bdConnectManager::recvedConnectionAck(bdId *id, bdId *srcConnAddr, bdId *des
 {
 	/* retrieve existing connection data */
 	bdConnection *conn = findExistingConnectionBySender(id, srcConnAddr, destConnAddr);
-	if (!conn)
+	if (!conn || !conn->isPeerAddress(id))
 	{
 		/* ERROR */
 #ifdef DEBUG_NODE_CONNECTION
-		std::cerr << "bdConnectManager::recvedConnectionAck() ERROR NO EXISTING CONNECTION";
+		std::cerr << "bdConnectManager::recvedConnectionAck() ERROR NO EXISTING CONNECTION WITH THIS PEER";
 		std::cerr << std::endl;
 #endif
 		return 0;
@@ -2629,8 +2745,10 @@ int bdConnectManager::recvedConnectionAck(bdId *id, bdId *srcConnAddr, bdId *des
 	if (conn->mPoint == BD_PROXY_CONNECTION_START_POINT)
 	{
 		/* ERROR */
+#ifdef DEBUG_NODE_CONNECTION
 		std::cerr << "bdConnectManager::recvedConnectionAck() ERROR ACK received at START POINT";
 		std::cerr << std::endl;
+#endif
 
 		return 0;
 	}
@@ -2639,8 +2757,10 @@ int bdConnectManager::recvedConnectionAck(bdId *id, bdId *srcConnAddr, bdId *des
 	if (conn->mState != BITDHT_CONNECTION_WAITING_ACK)
 	{
 		/* ERROR */
+#ifdef DEBUG_NODE_CONNECTION
 		std::cerr << "bdConnectManager::recvedConnectionAck() ERROR conn->mState != WAITING_ACK, actual State: " << conn->mState;
 		std::cerr << std::endl;
+#endif
 
 		return 0;
 	}
@@ -3105,6 +3225,17 @@ int bdConnection::CompleteConnection(bdId */*id*/, bdId *srcConnAddr, bdId *dest
 
 
 
+bool bdConnection::isPeerAddress(const bdId *id) const
+{
+	const bdId *peer = &mProxyId;	/* the dest itself in a direct connection */
+
+	if (mPoint == BD_PROXY_CONNECTION_MID_POINT)
+		peer = (id->id == mSrcId.id) ? &mSrcId : &mDestId;
+
+	return (id->id == peer->id) && (id->addr.sin_addr.s_addr == peer->addr.sin_addr.s_addr);
+}
+
+
 int bdConnection::checkForDefaultConnectAddress()
 {
 	// We can check if the DestConnAddr / SrcConnAddr are real.
@@ -3145,6 +3276,7 @@ int bdConnectionRequest::setupDirectConnection(struct sockaddr_in *laddr, bdNode
 	mLocalAddr = *laddr;
 	mMode = BITDHT_CONNECT_MODE_DIRECT;
 	mRecycled = 0;
+	mWaits = 0;
 	mErrCode = 0;
 
 	mDelay = 0;
@@ -3162,6 +3294,7 @@ int bdConnectionRequest::setupProxyConnection(struct sockaddr_in *laddr, bdNodeI
 	mLocalAddr = *laddr;
 	mMode = mode;
 	mRecycled = 0;
+	mWaits = 0;
 	mErrCode = 0;
 
 	mDelay = delay;

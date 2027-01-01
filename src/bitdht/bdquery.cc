@@ -454,6 +454,20 @@ int bdQuery::addClosestPeer(const bdId *id, uint32_t mode)
 		}
 	}
 
+	/* the list is short: a peer that has not answered would push out one that
+	 * has. Only the target itself enters before, to be asked at once, one
+	 * address at a time */
+	if (!(mode & (BITDHT_PEER_STATUS_RECV_PONG | BITDHT_PEER_STATUS_RECV_NODES)))
+	{
+		if (!(id->id == mId))
+			return 0;
+
+		eit = mClosest.upper_bound(dist);
+		for(it = mClosest.lower_bound(dist); it != eit; it++)
+			if (it->second.mLastRecvTime == 0)
+				return 0;
+	}
+
 	/* trim it back */
 	while(mClosest.size() > (uint32_t) (mClosestListSize - 1))
 	{
@@ -589,6 +603,8 @@ int bdQuery::addPotentialPeer(const bdId *id, const bdId *src, uint32_t srcmode)
  */
 
 
+static const uint32_t MAX_POTENTIAL_PEERS = 200;
+
 /*** utility functions ***/
 
 int bdQuery::worthyPotentialPeer(const bdId *id)
@@ -606,6 +622,10 @@ int bdQuery::worthyPotentialPeer(const bdId *id)
 	 * if it is already in mClosest -> false. old peer.
 	 * if it is > mClosest.rbegin() -> false. too far way.
 	 */
+
+	/* it would be removed at once, and pinged each time it is named */
+	if ((mPotentialPeers.size() >= MAX_POTENTIAL_PEERS) && !(dist < mPotentialPeers.rbegin()->first))
+		return 0;
 
 	std::multimap<bdMetric, bdPeer>::iterator it, sit, eit;
 	sit = mClosest.lower_bound(dist);
@@ -776,7 +796,7 @@ int bdQuery::trimPotentialPeers_toClosest()
 		std::multimap<bdMetric, bdPeer>::iterator it;
 		it = mPotentialPeers.end();
 		it--; // must be more than 1 peer here?
-		if (lastClosest < it->first)
+		if ((lastClosest < it->first) || (mPotentialPeers.size() > MAX_POTENTIAL_PEERS))
 		{
 #ifdef DEBUG_QUERY 
 			fprintf(stderr, "Removing Furthest Peer: ");

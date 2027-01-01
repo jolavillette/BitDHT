@@ -100,6 +100,9 @@ class bdConnection
 
 	int checkForDefaultConnectAddress();
 
+	/* is it the IP address of the peer we exchange messages with for this connection? */
+	bool isPeerAddress(const bdId *id) const;
+
 	/* Connection State, and TimeStamp of Update */
 	int mState;
 	time_t mLastEvent;
@@ -164,7 +167,7 @@ public:
 class bdConnectionRequest
 {
 public:
-	bdConnectionRequest() : mMode(0), mState(0), mStateTS(0), mPauseTS(0), mErrCode(0), mDelay(0), mRequestTS(0), mRecycled(0), mCurrentSrcType(0)
+	bdConnectionRequest() : mMode(0), mState(0), mStateTS(0), mPauseTS(0), mErrCode(0), mDelay(0), mRequestTS(0), mRecycled(0), mWaits(0), mCurrentSrcType(0)
 	{
 		bdsockaddr_clear(&mLocalAddr);
 	}
@@ -193,6 +196,7 @@ public:
 	std::list<bdId> mPotentialProxies;
 	//std::list<bdId> mGoodProxies;
 	int mRecycled;
+	int mWaits;	/* times it waited for a connection started by the target */
 
 	bdId mCurrentAttempt;
 	uint32_t mCurrentSrcType;

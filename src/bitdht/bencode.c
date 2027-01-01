@@ -397,6 +397,9 @@ static inline void _be_free_str(char *str)
 }
 void be_free(be_node *node)
 {
+	if (node == NULL)
+		return;
+
 	switch (node->type) {
 		case BE_STR:
 			_be_free_str(node->val.s);
@@ -520,6 +523,9 @@ int be_encode(be_node *node, char *str, int len)
 	size_t i;
 	int loc = 0;
 
+	if (node == NULL)
+		return 0;
+
 	switch (node->type) {
 		case BE_STR:
 			bd_snprintf(str, len, "%lli:", be_str_len(node));
@@ -574,14 +580,34 @@ int be_encode(be_node *node, char *str, int len)
 /* hackish way to create nodes! */
 be_node *be_create_dict()
 {
-	be_node *n = be_decode("de");
+	/* the array always ends with a NULL entry */
+	be_node *n = be_alloc(BE_DICT);
+	if(n == NULL)
+		return NULL;
+
+	n->val.d = (be_dict *) calloc(1, sizeof(*n->val.d));
+	if(n->val.d == NULL)
+	{
+		free(n);
+		return NULL;
+	}
 	return n;
 }
 
 
 be_node *be_create_list()
 {
-	be_node *n = be_decode("le");
+	/* the array always ends with a NULL entry */
+	be_node *n = be_alloc(BE_LIST);
+	if(n == NULL)
+		return NULL;
+
+	n->val.l = (be_node * *) calloc(1, sizeof(*n->val.l));
+	if(n->val.l == NULL)
+	{
+		free(n);
+		return NULL;
+	}
 	return n;
 }
 
@@ -602,6 +628,11 @@ be_node *be_create_str(const char *str)
 	}
 	char *ret = NULL;
 	n = be_alloc(BE_STR);
+	if(n == NULL)
+	{
+		free(_ret);
+		return n;
+	}
 
 	memcpy(_ret, &sllen, sizeof(sllen));
 	ret = _ret + sizeof(sllen);
@@ -629,6 +660,11 @@ be_node *be_create_str_wlen(const char *str, int len) /* not including \0 */
 	}
 	char *ret = NULL;
 	n = be_alloc(BE_STR);
+	if(n == NULL)
+	{
+		free(_ret);
+		return n;
+	}
 
 	memcpy(_ret, &sllen, sizeof(sllen));
 	ret = _ret + sizeof(sllen);
@@ -644,7 +680,8 @@ be_node *be_create_int(long long int num)
 {
 	/* must */
 	be_node *n = be_alloc(BE_INT);
-	n->val.i = num;
+	if(n != NULL)
+		n->val.i = num;
 	return n;
 }
 
@@ -653,8 +690,9 @@ int be_add_keypair(be_node *dict, const char *str, be_node *node)
 	int i = 0;
 
 	/* only if dict type */
-	if (dict->type != BE_DICT)
+	if (dict == NULL || node == NULL || dict->type != BE_DICT)
 	{
+		be_free(node);
 		return 0;
 	}	
 
@@ -665,7 +703,13 @@ int be_add_keypair(be_node *dict, const char *str, be_node *node)
 	//fprintf(stderr, "be_add_keypair() i = %d\n",i);
 
 	/* realloc space */
-        dict->val.d = (be_dict *) realloc(dict->val.d, (i + 2) * sizeof(*dict->val.d));
+        be_dict *entries = (be_dict *) realloc(dict->val.d, (i + 2) * sizeof(*dict->val.d));
+	if(entries == NULL)
+	{
+		be_free(node);
+		return 0;
+	}
+	dict->val.d = entries;
 
 	/* stupid key storage system */
 	int len = strlen(str);
@@ -676,6 +720,7 @@ int be_add_keypair(be_node *dict, const char *str, be_node *node)
 		fprintf(stderr, "(EE) bencode::be_create_str_wlen(): "
 		                "ERROR. cannot allocate memory for %lu bytes.\n"
 		        , len+1+sizeof(sllen) );
+		be_free(node);
 		return 0;
 	}
 	char *ret = NULL;
@@ -701,8 +746,9 @@ int be_add_list(be_node *list, be_node *node)
 	int i = 0;
 
 	/* only if dict type */
-	if (list->type != BE_LIST)
+	if (list == NULL || node == NULL || list->type != BE_LIST)
 	{
+		be_free(node);
 		return 0;
 	}	
 
@@ -711,7 +757,13 @@ int be_add_list(be_node *list, be_node *node)
 		;//Silent empty body for loop for clang
 
 	/* realloc space */
-        list->val.l = (be_node **) realloc(list->val.l, (i + 2) * sizeof(*list->val.l));
+        be_node **entries = (be_node **) realloc(list->val.l, (i + 2) * sizeof(*list->val.l));
+	if(entries == NULL)
+	{
+		be_free(node);
+		return 0;
+	}
+	list->val.l = entries;
         list->val.l[i] = node;
         ++i;
         list->val.l[i] = NULL;
