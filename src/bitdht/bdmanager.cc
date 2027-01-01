@@ -1406,8 +1406,10 @@ bool bdNodeManager::ConnectionRequest(struct sockaddr_in *laddr, bdNodeId *targe
 
 void bdNodeManager::ConnectionAuth(bdId *srcId, bdId *proxyId, bdId *destId, uint32_t mode, uint32_t loc, uint32_t bandwidth, uint32_t delay, uint32_t answer)
 {
+#ifdef DEBUG_MGR
 	std::cerr << "bdNodeManager::ConnectionAuth()";
 	std::cerr << std::endl;
+#endif
 
 	if (answer == BITDHT_CONNECT_ANSWER_OKAY)
 	{
@@ -1430,8 +1432,10 @@ void bdNodeManager::ConnectionOptions(uint32_t allowedModes, uint32_t flags)
         // Overloaded from bdnode for external node callback. 
 void bdNodeManager::callbackConnect(bdId *srcId, bdId *proxyId, bdId *destId, int mode, int point, int param, int cbtype, int errcode)
 {
+#ifdef DEBUG_MGR
 	std::cerr << "bdNodeManager::callbackConnect()";
 	std::cerr << std::endl;
+#endif
 
 #ifdef DEBUG_MGR
 #endif

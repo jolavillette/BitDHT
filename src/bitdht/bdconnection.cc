@@ -2300,8 +2300,10 @@ int bdConnectManager::recvedConnectionRequest(bdId *id, bdId *srcConnAddr, bdId 
 			int numNodes = 10;
 			std::list<bdId> matchingIds;
 
+#ifdef DEBUG_NODE_CONNECTION
 			std::cerr << "bdConnectManager::recvedConnectionRequest() WARNING searching for \"VERSION\" flag... TO FIX LATER";
 			std::cerr << std::endl;
+#endif
 
 			uint32_t with_flag = BITDHT_PEER_STATUS_DHT_ENGINE_VERSION;
 			//BITDHT_PEER_STATUS_DHT_APPL | BITDHT_PEER_STATUS_DHT_APPL_VERSION);
@@ -2319,8 +2321,10 @@ int bdConnectManager::recvedConnectionRequest(bdId *id, bdId *srcConnAddr, bdId 
 				if (matchingIds.size() > 1)
 				{
 					/* WARNING multiple matches */
+#ifdef DEBUG_NODE_CONNECTION
 					std::cerr << "bdConnectManager::recvedConnectionRequest() WARNING Found Multiple Matching Destination Addr";
 					std::cerr << std::endl;
+#endif
 				}
 
 				proxyOk = true;
@@ -2472,10 +2476,12 @@ int bdConnectManager::recvedConnectionReply(bdId *id, bdId *srcConnAddr, bdId *d
 			else
 			{
 				/* ERROR in protocol */
+#ifdef DEBUG_NODE_CONNECTION
 				std::cerr << "bdConnectManager::recvedConnectionReply() ERROR Unexpected Message, Killing It: ";
 				std::cerr << std::endl;
 				std::cerr << *conn;
 				std::cerr << std::endl;
+#endif
 				errCode = createConnectionErrorCode(0, BITDHT_CONNECT_ERROR_PROTOCOL, conn->mPoint );
 			}
 
@@ -2604,8 +2610,10 @@ int bdConnectManager::recvedConnectionStart(bdId *id, bdId *srcConnAddr, bdId *d
 
 	if (conn->mPoint == BD_PROXY_CONNECTION_MID_POINT)
 	{
+#ifdef DEBUG_NODE_CONNECTION
 		std::cerr << "bdConnectManager::recvedConnectionStart() ERROR We Are Connection MID Point";
 		std::cerr << std::endl;
+#endif
 		/* ERROR */
 	}
 
@@ -2613,8 +2621,10 @@ int bdConnectManager::recvedConnectionStart(bdId *id, bdId *srcConnAddr, bdId *d
 	if ((conn->mState != BITDHT_CONNECTION_WAITING_START) && (conn->mState != BITDHT_CONNECTION_COMPLETED))
 	{
 		/* ERROR */
+#ifdef DEBUG_NODE_CONNECTION
 		std::cerr << "bdConnectManager::recvedConnectionStart() ERROR State != WAITING_START && != COMPLETED";
 		std::cerr << std::endl;
+#endif
 
 		return 0;
 	}
@@ -2715,8 +2725,10 @@ int bdConnectManager::recvedConnectionAck(bdId *id, bdId *srcConnAddr, bdId *des
 	if (conn->mPoint == BD_PROXY_CONNECTION_START_POINT)
 	{
 		/* ERROR */
+#ifdef DEBUG_NODE_CONNECTION
 		std::cerr << "bdConnectManager::recvedConnectionAck() ERROR ACK received at START POINT";
 		std::cerr << std::endl;
+#endif
 
 		return 0;
 	}
@@ -2725,8 +2737,10 @@ int bdConnectManager::recvedConnectionAck(bdId *id, bdId *srcConnAddr, bdId *des
 	if (conn->mState != BITDHT_CONNECTION_WAITING_ACK)
 	{
 		/* ERROR */
+#ifdef DEBUG_NODE_CONNECTION
 		std::cerr << "bdConnectManager::recvedConnectionAck() ERROR conn->mState != WAITING_ACK, actual State: " << conn->mState;
 		std::cerr << std::endl;
+#endif
 
 		return 0;
 	}
