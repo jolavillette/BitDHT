@@ -171,8 +171,18 @@ int bdFilter::addPeerToFilter(const struct sockaddr_in& addr, uint32_t flags)
 
     if(it != mFiltered.end())
 	{
-            it->second.mLastSeen = time(NULL);
+            const time_t now = time(NULL);
+            const bool changed = (it->second.mFilterFlags | flags) != it->second.mFilterFlags
+                                 || now - it->second.mLastSeen > 3600
+                                 || now < it->second.mLastSeen; // the clock was ahead
+
             it->second.mFilterFlags |= flags;
+
+            // Otherwise the date in memory stays the one of the file.
+            if(!changed)
+                return true;
+
+            it->second.mLastSeen = now;
     }
     else
     {
