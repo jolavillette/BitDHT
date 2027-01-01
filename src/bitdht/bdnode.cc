@@ -1222,10 +1222,19 @@ void    bdNode::sendPkt(char *msg, int len, struct sockaddr_in addr)
 	//fprintf(stderr, "bdNode::sendPkt(%d) to %s:%d\n", 
 	//		len, inet_ntoa(addr.sin_addr), htons(addr.sin_port));
 
+	/* the message could not be built */
+	if (len <= 0)
+		return;
+
 	/* filter outgoing packets */
         if (mFilterPeers.addrOkay(&addr))
 	{
 		bdNodeNetMsg *bdmsg = new bdNodeNetMsg(msg, len, &addr);
+		if (bdmsg->data == NULL)
+		{
+			delete bdmsg;
+			return;
+		}
 		//bdmsg->print(std::cerr);
 		mOutgoingMsgs.push_back(bdmsg);
 		//bdmsg->print(std::cerr);
