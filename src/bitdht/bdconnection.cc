@@ -2347,15 +2347,27 @@ int bdConnectManager::recvedConnectionReply(bdId *id, bdId *srcConnAddr, bdId *d
 {
 	/* retrieve existing connection data */
 	bdConnection *conn = findExistingConnectionBySender(id, srcConnAddr, destConnAddr);
-	if (!conn)
+	if (!conn || !conn->isPeerAddress(id))
 	{
 		/* ERROR */
 #ifdef DEBUG_NODE_CONNECTION
-		std::cerr << "bdConnectManager::recvedConnectionReply() ERROR NO EXISTING CONNECTION";
+		std::cerr << "bdConnectManager::recvedConnectionReply() ERROR NO EXISTING CONNECTION WITH THIS PEER";
 		std::cerr << std::endl;
 #endif
 		return 0;
 	}
+
+	/* the answer of a proxy connection is the one of the dest */
+	if ((conn->mPoint == BD_PROXY_CONNECTION_MID_POINT) && !(id->id == conn->mDestId.id))
+		return 0;
+
+	/* only the first one counts: it can be repeated by the network */
+	if ((conn->mPoint == BD_PROXY_CONNECTION_MID_POINT) && (conn->mState != BITDHT_CONNECTION_WAITING_REPLY))
+		return 0;
+
+	/* too late to refuse: the START has been received */
+	if ((conn->mPoint == BD_PROXY_CONNECTION_START_POINT) && (conn->mState == BITDHT_CONNECTION_COMPLETED))
+		return 0;
 
 	switch(conn->mPoint)
 	{
@@ -2506,11 +2518,11 @@ int bdConnectManager::recvedConnectionStart(bdId *id, bdId *srcConnAddr, bdId *d
 
 	/* retrieve existing connection data */
 	bdConnection *conn = findExistingConnectionBySender(id, srcConnAddr, destConnAddr);
-	if (!conn)
+	if (!conn || !conn->isPeerAddress(id))
 	{
 		/* ERROR */
 #ifdef DEBUG_NODE_CONNECTION
-		std::cerr << "bdConnectManager::recvedConnectionStart() ERROR NO EXISTING CONNECTION";
+		std::cerr << "bdConnectManager::recvedConnectionStart() ERROR NO EXISTING CONNECTION WITH THIS PEER";
 		std::cerr << std::endl;
 #endif
 		return 0;
@@ -2616,11 +2628,11 @@ int bdConnectManager::recvedConnectionAck(bdId *id, bdId *srcConnAddr, bdId *des
 {
 	/* retrieve existing connection data */
 	bdConnection *conn = findExistingConnectionBySender(id, srcConnAddr, destConnAddr);
-	if (!conn)
+	if (!conn || !conn->isPeerAddress(id))
 	{
 		/* ERROR */
 #ifdef DEBUG_NODE_CONNECTION
-		std::cerr << "bdConnectManager::recvedConnectionAck() ERROR NO EXISTING CONNECTION";
+		std::cerr << "bdConnectManager::recvedConnectionAck() ERROR NO EXISTING CONNECTION WITH THIS PEER";
 		std::cerr << std::endl;
 #endif
 		return 0;
@@ -3103,6 +3115,17 @@ int bdConnection::CompleteConnection(bdId */*id*/, bdId *srcConnAddr, bdId *dest
 	return 1;
 }
 
+
+
+bool bdConnection::isPeerAddress(const bdId *id) const
+{
+	const bdId *peer = &mProxyId;	/* the dest itself in a direct connection */
+
+	if (mPoint == BD_PROXY_CONNECTION_MID_POINT)
+		peer = (id->id == mSrcId.id) ? &mSrcId : &mDestId;
+
+	return (id->id == peer->id) && (id->addr.sin_addr.s_addr == peer->addr.sin_addr.s_addr);
+}
 
 
 int bdConnection::checkForDefaultConnectAddress()

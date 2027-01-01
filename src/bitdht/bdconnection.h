@@ -100,6 +100,9 @@ class bdConnection
 
 	int checkForDefaultConnectAddress();
 
+	/* is it the IP address of the peer we exchange messages with for this connection? */
+	bool isPeerAddress(const bdId *id) const;
+
 	/* Connection State, and TimeStamp of Update */
 	int mState;
 	time_t mLastEvent;
