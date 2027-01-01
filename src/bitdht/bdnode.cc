@@ -80,6 +80,7 @@ bdNode::bdNode(bdNodeId *ownId, std::string dhtVersion, const std::string& bootf
 		  mOwnId(*ownId), mDhtVersion(dhtVersion), mStore(bootfile, bootfilebak, fns), mFns(fns),
           mFriendList(ownId), mHistory(HISTORY_PERIOD)
 {
+	mRelayMode = BITDHT_RELAYS_OFF;
 	init(); /* (uses this pointers) stuff it - do it here! */
 }
 
