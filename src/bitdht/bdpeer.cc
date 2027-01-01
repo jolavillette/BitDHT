@@ -205,6 +205,7 @@ int     bdSpace::clear()
 	{
 		it->entries.clear();
 	}
+	mNewcomers.clear();
 	return 1;
 }
 
@@ -494,6 +495,11 @@ int	bdSpace::scanOutOfDatePeers(std::list<bdId> &peerIds)
 	std::list<bdPeer>::iterator eit;
 	time_t ts = time(NULL);
 
+	std::map<int, std::pair<uint32_t, bdId> >::iterator nit;
+	for(nit = mNewcomers.begin(); nit != mNewcomers.end(); nit++)
+		peerIds.push_back(nit->second.second);
+	mNewcomers.clear();
+
 	/* iterate through the buckets, and sort by distance */
 	for(it = buckets.begin(); it != buckets.end(); it++)
 	{
@@ -654,6 +660,18 @@ int	bdSpace::updateAttachedPeers()
 
 
 
+static bool hasAnswered(uint32_t peerflags)
+{
+	return peerflags & (BITDHT_PEER_STATUS_RECV_PONG | BITDHT_PEER_STATUS_RECV_NODES);
+}
+
+/* A peer that has answered comes before all those that have not, then the
+ * order is the one of the flags. */
+static uint32_t peerScore(uint32_t peerflags)
+{
+	return hasAnswered(peerflags) ? (peerflags | 0x80000000) : peerflags;
+}
+
 /* Called to add or update peer.
  * sorts bucket lists by lastRecvTime.
  * updates requested node.
@@ -701,7 +719,8 @@ int     bdSpace::add_peer(const bdId *id, uint32_t peerflags)
 	std::list<bdPeer>::iterator it;
 
 	/* calculate the score for this new peer */
-	uint32_t minScore = peerflags;
+	const uint32_t score = peerScore(peerflags);
+	uint32_t minScore = 0xffffffff;
 
 	/* loop through ids, to find it */
 	for(it = buck.entries.begin(); it != buck.entries.end(); it++)
@@ -732,9 +751,9 @@ int     bdSpace::add_peer(const bdId *id, uint32_t peerflags)
 		}
 		
 		/* find lowest score */
-		if (it->mPeerFlags < minScore)
+		if (peerScore(it->mPeerFlags) < minScore)
 		{
-			minScore = it->mPeerFlags;
+			minScore = peerScore(it->mPeerFlags);
 		}
 	}
 
@@ -751,7 +770,8 @@ int     bdSpace::add_peer(const bdId *id, uint32_t peerflags)
 	{
 		/* check head of list */
 		bdPeer &peer = buck.entries.front();
-		if (ts - peer.mLastRecvTime >  BITDHT_MAX_RECV_PERIOD)
+		const bool outOfDate = (ts - peer.mLastRecvTime >  BITDHT_MAX_RECV_PERIOD);
+		if (outOfDate && (hasAnswered(peerflags) || !hasAnswered(peer.mPeerFlags)))
 		{
 #ifdef DEBUG_BD_SPACE
 			std::cerr << "Dropping Out-of-Date peer in bucket" << std::endl;
@@ -759,12 +779,12 @@ int     bdSpace::add_peer(const bdId *id, uint32_t peerflags)
 			buck.entries.pop_front();
 			add = true;
 		}
-		else if (peerflags > minScore)
+		else if (score > minScore)
 		{
 			/* find one to drop */
 			for(it = buck.entries.begin(); it != buck.entries.end(); it++)
 			{
-				if (it->mPeerFlags == minScore)
+				if (peerScore(it->mPeerFlags) == minScore)
 				{
 					/* delete low priority peer */
 					it = buck.entries.erase(it);
@@ -780,6 +800,15 @@ int     bdSpace::add_peer(const bdId *id, uint32_t peerflags)
 		}
 		else
 		{
+			/* ping it if it gets a place when it answers */
+			const uint32_t answer = (peerflags & ~BITDHT_PEER_STATUS_MASK_RECVD) | BITDHT_PEER_STATUS_RECV_PONG;
+			if (!hasAnswered(peerflags) && (outOfDate || peerScore(answer) > minScore))
+			{
+				std::pair<uint32_t, bdId> &newcomer = mNewcomers[bucket];
+				if (newcomer.first <= peerflags)
+					newcomer = std::make_pair(peerflags, *id);
+			}
+
 #ifdef DEBUG_BD_SPACE
 			std::cerr << "No Out-Of-Date peers in bucket... dropping new entry" << std::endl;
 #endif

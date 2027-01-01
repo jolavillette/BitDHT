@@ -174,6 +174,9 @@ int 	find_exactnode(const bdId *id, bdPeer &peer);
 int     scanOutOfDatePeers(std::list<bdId> &peerIds);
 int     updateAttachedPeers();
 
+	/* a peer that has not answered never takes the place of one that has. If its
+	 * answer would give it a place, the next scanOutOfDatePeers() gives it to
+	 * be pinged, one for each bucket at most */
 int     add_peer(const bdId *id, uint32_t mode);
 int     printDHT();
 int     getDhtBucket(const int idx, bdBucket &bucket);
@@ -199,6 +202,7 @@ bool	flagpeer(const bdId *id, uint32_t flags, uint32_t ex_flags);
 	private:
 
 	std::vector<bdBucket> buckets;
+	std::map<int, std::pair<uint32_t, bdId> > mNewcomers; // to ping, with their flags: one for each bucket at most
 	bdNodeId mOwnId;
 	bdDhtFunctions *mFns;
 
