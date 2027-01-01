@@ -710,7 +710,8 @@ void bdNode::addPeer(const bdId *id, uint32_t peerflags)
 	peer.mPeerId = *id;
 	peer.mPeerFlags = peerflags;
 	peer.mLastRecvTime = time(NULL);
-	mStore.addStore(&peer);
+	if (peerflags & (BITDHT_PEER_STATUS_RECV_PONG | BITDHT_PEER_STATUS_RECV_NODES))
+		mStore.addStore(&peer);
 
 	// Finally we pass to connections for them to use.
 	mConnMgr->updatePotentialConnectionProxy(id, peerflags);

@@ -220,7 +220,7 @@ void	bdStore::writeStore(std::string file)
 	fprintf(stderr, "bdStore::writeStore(%s) =  %d entries\n", file.c_str(), store.size());
 #endif
 
-	if (store.size() < 0.9 * MAX_ENTRIES)
+	if (store.size() < MAX_ENTRIES / 2)
 	{
 		/* don't save yet! */
 #ifdef DEBUG_STORE
